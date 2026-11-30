@@ -1,22 +1,26 @@
 # Releasing lemon8s
 
-### 1. Prepare
+## 1. Prepare
 
 Open [Chart.yaml](../deploy/chart/lemon8s/Chart.yaml) in GitHub's editor, set `version` to the next alpha, such as `0.1.1-alpha` for fixes or `0.2.0-alpha` for a breaking change, and commit it to a new branch, which starts a pull request. On that branch, set the `--version` in the README's `helm install` command, in Try it's step 2, to the same version.
 
 Check: the pull request changes only those two lines, and **Checks** passes. It fails if the two versions differ, or if the new one isn't an alpha newer than the latest release.
 
-### 2. Merge
+## 2. Merge
 
 The release notes are generated at the merge, from the pull requests merged since the last release, so first label any that break something `breaking`, and fixes `fix`. Merge when the checks pass.
 
 Check: **Releases** has a draft, `v<version>`, marked **Pre-release**, with `lemon8s-<version>.tgz` attached and notes that start with the alpha warning.
 
-### 3. Publish
+## 3. Publish
 
 Edit the draft. For a breaking change, add the upgrade steps and the expected downtime below the warning. Keep the warning first and **Set as a pre-release** ticked. Then **Publish release**. In the **Release** run that starts, choose **Review deployments**, then **Approve and deploy**.
 
 Check: the run passes, and [Verify a release](#verify-a-release) succeeds.
+
+## After the first release
+
+Make the package public: in the organization's **Packages**, open **charts/lemon8s**, then **Package settings → Change visibility → Public**, which can't be undone. Check that `helm pull oci://ghcr.io/lemonade-sdk/charts/lemon8s --version 0.1.0-alpha` works on a computer that isn't logged in to ghcr.io.
 
 ## Verify a release
 
