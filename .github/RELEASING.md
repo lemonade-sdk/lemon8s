@@ -35,7 +35,7 @@ gh attestation verify "lemon8s-$version.tgz" --repo lemonade-sdk/lemon8s \
 
 Then install it with the README's [Try it](../README.md#try-it) steps, with `"lemon8s-$version.tgz"` in place of `oci://ghcr.io/lemonade-sdk/charts/lemon8s --version <version>`, so Helm installs the file you verified.
 
-Verifying is what protects users from an account with write access to this repository. Such an account could push to ghcr.io from a workflow of its own, which the `release` environment doesn't stop, but only the Release workflow, run for a `v*` tag, makes these attestations. Only admins can create those tags, and a published release's tag can't move, so a chart passes this check only if an admin published its release.
+Verifying protects users from a chart that didn't come from an admin's release: only the Release workflow, run for a `v*` tag, makes these attestations. That rests on this repository's settings: only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 
 ## When something goes wrong
 
