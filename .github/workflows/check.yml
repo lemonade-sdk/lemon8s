@@ -146,7 +146,11 @@ jobs:
       - name: The README installs the chart's version, an alpha no older than the latest release
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemon8s/Chart.yaml)
-          if grep -n 'charts/lemon8s --version' README.md | grep -v -- "--version $version "; then
+          if [[ $version == *-alpha* ]] && ! grep -qF -- "oci://ghcr.io/lemonade-sdk/charts/lemon8s --version $version " README.md; then
+            echo "::error::The README must install the released chart from ghcr.io with --version $version"
+            exit 1
+          fi
+          if grep -nF 'charts/lemon8s --version' README.md | grep -vF -- "--version $version "; then
             echo "::error::The README must install the released chart with --version $version, the version in Chart.yaml"
             exit 1
           fi
