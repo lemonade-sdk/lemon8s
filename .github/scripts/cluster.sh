@@ -20,7 +20,7 @@ case "$flavor" in
   k3s)
     fetch "https://raw.githubusercontent.com/k3s-io/k3s/$K3S_VERSION/install.sh" "$K3S_INSTALL_SHA256" "$RUNNER_TEMP/k3s-install.sh"
     INSTALL_K3S_VERSION="$K3S_VERSION" INSTALL_K3S_SYMLINK=force \
-      INSTALL_K3S_EXEC="--disable=traefik --disable=servicelb" sh "$RUNNER_TEMP/k3s-install.sh"
+      INSTALL_K3S_EXEC="--disable=traefik" sh "$RUNNER_TEMP/k3s-install.sh"
     (umask 077 && sudo k3s kubectl config view --raw | tee "$kubeconfig" >/dev/null)
     ;;
   kind)
@@ -73,7 +73,7 @@ case "$flavor" in
     fetch https://helm.cilium.io/cilium-1.20.5.tgz \
       0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21 "$RUNNER_TEMP/cilium.tgz"
     helm install cilium "$RUNNER_TEMP/cilium.tgz" --namespace kube-system \
-      --set ipam.mode=kubernetes --set operator.replicas=1 --wait --timeout 5m
+      --set ipam.mode=kubernetes --set operator.replicas=1 --set "policyCIDRMatchMode={nodes}" --wait --timeout 5m
     ;;
   *)
     echo "unknown flavor: $flavor" >&2
