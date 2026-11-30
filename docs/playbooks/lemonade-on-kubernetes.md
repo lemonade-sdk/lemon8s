@@ -32,18 +32,20 @@ flowchart TB
 On Windows, lemon8s runs on the CPU in [Rancher Desktop](https://rancherdesktop.io), which runs K3s in WSL2 and comes with kubectl and Helm:
 
 1. Install [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which needs Windows 11 or Windows Server 2025, with WSL installed first. When it first starts, keep Kubernetes enabled and choose containerd as the container engine.
-2. In Git Bash, which comes with Git for Windows, follow the README's steps 2 and 3, but install lemon8s with no devices and Lemonade's CPU backend: in step 2's `helm install`, replace `--set "deviceGroups=…"` with `--set devices=null --set backend=cpu`.
+2. In Git Bash, which comes with Git for Windows, follow the README's steps 2 and 3, but install lemon8s with no devices and Lemonade's CPU backend:
+
+   ```bash
+   helm install lemonade deploy/chart/lemon8s --namespace lemonade --set devices=null --set backend=cpu
+   ```
 
 The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 doesn't offer the NPU.
 
 ## Change a setting
 
-[values.yaml](../../deploy/chart/lemon8s/values.yaml) lists the settings. Change one with an upgrade to the version you installed, which keeps your other settings, then start the port-forward again, because it follows one pod and the pod restarts:
+[values.yaml](../../deploy/chart/lemon8s/values.yaml) lists the settings. Change one with an upgrade, which keeps your other settings and takes the chart's new defaults, then start the port-forward again, because it follows one pod and the pod restarts:
 
 ```bash
-version=$(helm -n lemonade get metadata lemonade | sed -n 's/^VERSION: //p')
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemon8s --version "$version" \
-  --reset-then-reuse-values --set backend=rocm
+helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set backend=rocm
 ```
 
 Other settings work the same way:
@@ -71,8 +73,7 @@ Apps use the `api-key` in the `lemonade-api-key` Secret. The `admin-api-key` bes
 
 ```bash
 kubectl -n lemonade delete secret lemonade-api-key
-version=$(helm -n lemonade get metadata lemonade | sed -n 's/^VERSION: //p')
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemon8s --version "$version" --reset-then-reuse-values
+helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
 kubectl -n lemonade rollout restart deploy/lemonade
 ```
 

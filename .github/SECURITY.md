@@ -20,7 +20,7 @@ We'll acknowledge your report as soon as we can and keep you updated while we fi
 
 ## Supported versions
 
-lemon8s is a prototype, and every release is an alpha, published on [GitHub Releases](https://github.com/lemonade-sdk/lemon8s/releases) and as a Helm chart on ghcr.io. Only the latest release is supported: fixes land on `main` and ship in the next release, and earlier releases aren't patched. Before installing a release, [verify it](RELEASING.md#verify-a-release).
+lemon8s is a prototype and has no releases yet. Only the `main` branch is supported: fixes land there, and earlier commits aren't patched.
 
 ## Out of scope
 

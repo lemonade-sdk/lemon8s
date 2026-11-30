@@ -15,6 +15,10 @@ Then, under **Issues → Labels**, add `breaking` and `fix`.
 
 After publishing the first release, make the package public: in the organization's **Packages**, open **charts/lemon8s**, then **Package settings → Change visibility → Public**, which can't be undone. Check that `helm pull oci://ghcr.io/lemonade-sdk/charts/lemon8s --version 0.1.0-alpha` works on a computer that isn't logged in to ghcr.io.
 
+## The first release
+
+When you're ready, open a pull request from the `first-release` branch. It sets the chart's version to `0.1.0-alpha` and switches the README, the playbook, and SECURITY.md to the released chart, and removes this section. Then follow steps 2 and 3.
+
 ## Release
 
 ### 1. Prepare
