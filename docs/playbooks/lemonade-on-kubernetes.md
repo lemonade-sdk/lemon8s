@@ -1,6 +1,6 @@
 # Run Lemonade on Kubernetes
 
-This playbook runs Lemonade's server on Kubernetes, on one host. Install it with the README's [Try it](../../README.md#try-it) steps. This playbook covers how it differs from Lemonade on its own, running it on Windows, day-to-day changes, what to do when something goes wrong, and common questions.
+lemon8s runs Lemonade's server on Kubernetes, on one host. Install it with the README's [Try it](../../README.md#try-it) steps.
 
 ## How it compares with Lemonade on its own
 
@@ -119,12 +119,10 @@ To make that the default for every model, set `settings.ctx_size=8192` in an upg
 
 ## Questions
 
-**How useful is it today?** It gives apps on one host, and on other computers through SSH, one Lemonade server with an API key, managed by Kubernetes. For one person, Lemonade on its own does the same with fewer steps. lemon8s becomes more useful after more features land: data tags, more hosts behind one URL, and access for each person.
+**How safe is it?** Only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings, though with Lemonade v2026.47.1 it can still download, load, and delete models, install backends, and pass its own llama.cpp arguments. The pod runs without root, privileges, or a writable root filesystem. There's no TLS yet, everyone shares one key, and until llama.cpp's fix for [issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) ships in a Lemonade release, its cache can carry one conversation's content into another.
 
-**How safe is it?** It keeps three promises: only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings, though with Lemonade v2026.47.1 it can save its own llama.cpp arguments for a model. The pod runs without root, privileges, or a writable root filesystem. There's no TLS yet, everyone shares one key, and conversations can share cached content until llama.cpp's fix for [issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) ships in a Lemonade release.
-
-**Does it run on Windows?** Yes, on the CPU, in Rancher Desktop, as [Run it on Windows](#run-it-on-windows) shows. Kubernetes needs Linux for its control plane, so Rancher Desktop runs K3s in WSL2. Using the GPU there is being tried.
+**Does it run on Windows?** Yes, on the CPU, in Rancher Desktop, as [Run it on Windows](#run-it-on-windows) shows.
 
 **Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`, but only AMD's GPU device plugin on a Strix Halo has been tested. NPUs are planned.
 
-**Why Kubernetes instead of Lemonade on its own?** For one person on one host, Lemonade on its own is simpler. Kubernetes is the base for what's planned: several hosts behind one URL, access for each person, and standard tools, such as Helm, role-based access control, and NetworkPolicy, to run it.
+**Why Kubernetes instead of Lemonade on its own?** Today lemon8s gives apps on one host, and on other computers through SSH, one Lemonade server with an API key, managed by Kubernetes. For one person on one host, Lemonade on its own does that with fewer steps. Kubernetes is the base for what's planned: data tags and more hosts behind one URL.

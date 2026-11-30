@@ -135,7 +135,7 @@ jobs:
           python3 -I "$RUNNER_TEMP/check_comment_slop.py" --from-ref "$(git merge-base "origin/$BASE_REF" HEAD)" --to-ref HEAD
 
   e2e-cpu:
-    name: End-to-end on the CPU, after an upgrade
+    name: End-to-end on K3s, after an upgrade
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -166,7 +166,7 @@ jobs:
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
           kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
 
-      - name: Upgrade again, uninstall, which keeps the models' volume, and install again
+      - name: Upgrade again, then uninstall and install again, keeping the models' volume
         run: |
           helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
