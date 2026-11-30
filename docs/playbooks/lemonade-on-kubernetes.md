@@ -60,6 +60,43 @@ Other settings work the same way:
 
 The volume's size and storage class are set at install, and an upgrade can't change them.
 
+## Declare models
+
+List llama.cpp GGUF models in a values file, with the SHA-256 of every file each one loads. Before Lemonade starts, the pod downloads the models it doesn't have yet. It then checks that each role's files are exactly the ones pinned, and that each matches its pin. Lemonade then serves each model under its name:
+
+```yaml
+models:
+  - name: Qwen3-0.6B
+    recipe: llamacpp
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+        files:
+          Qwen3-0.6B-Q4_0.gguf: "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
+```
+
+```bash
+helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values -f models.yaml --wait --timeout 30m
+```
+
+- **First install:** the download happens while the pod shows `Init:0/1`, so add `--wait`, and give a large model a `--timeout` longer than Helm's default of 5 minutes.
+- **Fields:** `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` mean what they mean in Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md). `recipe` must be `llamacpp`, since only GGUF files are checked. A vision model adds an `mmproj` role beside `main`.
+- **Pins:** each file is named by its path in the repository. Pin every file a role loads, including each shard of a split GGUF: the pod refuses a role whose files differ from the list.
+  - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`, as in `curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF/tree/main?recursive=true"`.
+  - A file with no `lfs` entry isn't in LFS, so pin it with `sha256sum` on a downloaded copy.
+  - Quote each pin, so that YAML reads it as text.
+- **Cost of the check:** files are checked each time the pod starts. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds. That's on local NVMe; network storage takes longer.
+- **The check runs when the pod starts,** not when Lemonade's container restarts inside it, as after an OOM kill. Until the pod is replaced, anyone with the API key can pull a model again, including a declared one. To check the files again, replace the pod: `kubectl -n lemonade rollout restart deploy/lemonade`.
+- **A file that differs from its pin:** Lemonade doesn't start, and `kubectl -n lemonade logs deploy/lemonade -c models` shows the file's `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. Check the pin, or download the model again:
+  1. Remove it from `models` and upgrade.
+  2. Run `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
+  3. Add it back.
+- **A changed checkpoint, source, or recipe under the same name** makes the import fail. Lemonade keeps a model's definition. Give the changed model a new name, or delete the old one as above.
+- **Removing a model** from `models` leaves it on the volume until `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
+- **Updates:**
+  - Declared models never update themselves. Don't update them with `lemonade pull` or `lemonade update-models`, which can move them to newer files that no longer match their pins.
+  - Lemonade's `auto_check_model_updates`, on by default, asks Hugging Face at every start whether updates exist, and only reports them. `--set settings.auto_check_model_updates=false` stops it.
+
 ## Reach it from another computer
 
 Forward the port over SSH, then use the same URL, key, and model name there:
@@ -80,13 +117,61 @@ kubectl -n lemonade rollout restart deploy/lemonade
 
 The old keys stop working once the pod restarts. With a Secret of your own, replace its keys, then run only the last command.
 
+## Collect its metrics
+
+Lemonade serves Prometheus metrics at `/metrics`: requests, tokens, time to first token, throughput, and which models are loaded, with llama.cpp's own metrics for each loaded model. Reading them takes the `api-key`, so Prometheus then holds a key that can also call the API. The Prometheus Operator also copies the key into the configuration Secret it generates in Prometheus's namespace, so anyone who can read Secrets there can call the API too. The CPU and memory figures, `lemonade_cpu_usage_percent` and `lemonade_memory_used_gb`, are the host's, not the pod's.
+
+The pod's NetworkPolicy keeps Prometheus out. NetworkPolicies combine, so first admit Prometheus with one of your own. This one admits the Prometheus pods in the `monitoring` namespace; change the selectors to match yours. It opens Lemonade's whole port to them, not only `/metrics`, because a NetworkPolicy can't tell paths apart:
+
+```bash
+kubectl -n lemonade apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lemonade-metrics
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: lemon8s
+      app.kubernetes.io/instance: lemonade
+      app.kubernetes.io/component: lemonade
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 13305
+          protocol: TCP
+EOF
+```
+
+With the Prometheus Operator, as in kube-prometheus-stack, the chart can then create a PodMonitor that sends the key. By default, kube-prometheus-stack picks up only monitors labeled `release=<its release name>`. For a release named kube-prometheus-stack:
+
+```bash
+helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set metrics.podMonitor.enabled=true --set metrics.podMonitor.labels.release=kube-prometheus-stack
+```
+
+Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and the query `lemonade_server_up` returns 1.
+
+Turn the monitor off with `--set metrics.podMonitor.enabled=false`, in an upgrade, before you remove the Prometheus Operator's CRDs; otherwise every later upgrade and rollback fails. If the CRDs are already gone, apply the PodMonitor CRD again, then upgrade with the monitor off.
+
+Without the Prometheus Operator, admit your scraper with a NetworkPolicy like this one, and scrape `lemonade.lemonade.svc:13308` with the `api-key` as its bearer token.
+
 ## Uninstall
 
-`helm -n lemonade uninstall lemonade` removes lemon8s and its keys but keeps the models' volume, so a reinstall doesn't download them again. `kubectl -n lemonade delete pvc lemonade-models` removes the volume. K3s has its own [uninstall script](https://docs.k3s.io/installation/uninstall).
+`helm -n lemonade uninstall lemonade` removes lemon8s and its keys but keeps the models' volume, so a reinstall doesn't download them again. `kubectl -n lemonade delete pvc lemonade-models` removes the volume, and `kubectl -n lemonade delete networkpolicy lemonade-metrics` removes the policy that admits Prometheus, if you made it. K3s has its own [uninstall script](https://docs.k3s.io/installation/uninstall).
 
 ## Troubleshooting
 
 **The pod stays Pending.** `kubectl -n lemonade describe pod` shows why. `Insufficient amd.com/gpu` means no device plugin offers the GPU: check that it runs, with `kubectl -n kube-system get pods`, and that the node offers it, with `kubectl get node -o jsonpath='{.items[0].status.allocatable}'`.
+
+**The pod stays in `Init:Error` or `Init:CrashLoopBackOff`.** A declared model didn't import, or its files didn't download or differ from their pins. A model whose checkpoint, source, or recipe changed under the same name doesn't import. `kubectl -n lemonade logs deploy/lemonade -c models` shows which, and [Declare models](#declare-models) says what to do.
 
 **`helm install` stops with "Set deviceGroups".** The pod needs the host groups that may open the GPU's device files. Pass `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 

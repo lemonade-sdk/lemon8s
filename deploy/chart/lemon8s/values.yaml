@@ -8,6 +8,10 @@ backend: auto
 # They're stored in a ConfigMap, so keep credentials out of them.
 settings: {}
 
+# llama.cpp GGUF models to download before Lemonade starts, with every file each role loads
+# pinned by its SHA-256. The playbook's "Declare models" section shows how.
+models: []
+
 # Devices from the host's device plugins, by resource name.
 # A count of 0 leaves a device out; set every count to 0, or devices=null at install, to run on the CPU only.
 devices:
@@ -43,3 +47,13 @@ affinity: {}
 storage:
   size: 100Gi
   className: ""
+
+# A Prometheus Operator PodMonitor for Lemonade's /metrics. It sends the api-key, which the
+# operator copies into Prometheus's generated config Secret, so Prometheus, and anyone who can
+# read Secrets in its namespace, can also call the API. The operator's CRDs must be installed,
+# and a NetworkPolicy of your own must admit Prometheus, as the playbook shows.
+metrics:
+  podMonitor:
+    enabled: false
+    # Labels your Prometheus selects monitors by, such as release: kube-prometheus-stack.
+    labels: {}
