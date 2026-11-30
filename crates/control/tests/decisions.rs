@@ -479,15 +479,15 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
         &mut world.endpoint_slices,
         endpoint_slice(DEPLOYMENT, NODE, true),
     );
-    let candidates: Vec<String> = world
+    let candidates: Vec<(String, String)> = world
         .control
         .open_request(&key_hash("key-a"), None)
         .unwrap()
         .candidates
         .into_iter()
-        .map(|c| c.deployment)
+        .map(|c| (c.deployment, c.engine_service))
         .collect();
-    assert_eq!(candidates, [DEPLOYMENT]);
+    assert_eq!(candidates, [(DEPLOYMENT.to_owned(), DEPLOYMENT.to_owned())]);
 }
 
 #[tokio::test]
@@ -694,8 +694,22 @@ async fn listing_models_reads_eligibility() {
     let finance = world.control.list_models(&key_hash("key-a")).unwrap();
     let legal = world.control.list_models(&key_hash("key-l")).unwrap();
 
-    assert_eq!(finance.models, [MODEL]);
-    assert_eq!(legal.models, ["Other-GGUF"]);
+    assert_eq!(
+        finance
+            .models
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>(),
+        [MODEL]
+    );
+    assert_eq!(
+        legal
+            .models
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Other-GGUF"]
+    );
     assert_eq!(legal.session, "session-key-l");
     assert_eq!(
         (world.control.users(), world.control.sessions()),

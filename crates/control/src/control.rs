@@ -14,7 +14,7 @@ use policy::{Denial, Label};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::call::{Candidate, Cut, ErrorCode, ErrorReply, ModelList, RequestOpened};
+use crate::call::{Candidate, Cut, ErrorCode, ErrorReply, ListedModel, ModelList, RequestOpened};
 use crate::crd::{Model, ModelDeployment, Session, User};
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
@@ -112,6 +112,7 @@ struct Engine {
     name: String,
     uid: Option<String>,
     model_uid: Option<String>,
+    model_created: Option<Timestamp>,
     served: String,
     /// The one label it serves: its `trustedFor` within its `Model`'s `approvedFor`.
     label: Label,
@@ -119,6 +120,7 @@ struct Engine {
     node_uid: Option<String>,
     /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
     node_seen: Option<Arc<Node>>,
+    service: Option<String>,
 }
 
 /// Why control doesn't place work on a `ModelDeployment` at all.
@@ -235,8 +237,8 @@ impl Control {
     }
 
     /// Whether the caches can be decided from: all listed, and no watch failing past
-    /// `STALE_AFTER`.
-    fn current(&self) -> Result<(), ErrorCode> {
+    /// `STALE_AFTER`. The gateway's readiness.
+    pub fn current(&self) -> Result<(), ErrorCode> {
         let listed = self.inner.listed.borrow().len() == WATCHED;
         let stale = self
             .inner
@@ -338,11 +340,13 @@ impl Control {
             name: deployment.name_any(),
             uid: deployment.uid(),
             model_uid: model.uid(),
+            model_created: model.creation_timestamp().map(|t| t.0),
             served: model.spec.name.clone(),
             label: Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for)),
             node: spec.node.clone(),
             node_uid: node_seen.as_ref().and_then(|n| n.uid()),
             node_seen,
+            service: spec.engine_service.as_ref().map(|s| s.name.clone()),
         })
     }
 
@@ -572,7 +576,9 @@ impl Control {
             .map(|(e, _)| Candidate {
                 deployment: e.name,
                 model: e.served,
+                model_created: e.model_created,
                 node: e.node,
+                engine_service: e.service.unwrap_or_default(),
             })
             .collect();
         Ok((ready, unready))
@@ -581,11 +587,14 @@ impl Control {
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
-        let models: BTreeSet<String> = self
+        let models: BTreeSet<ListedModel> = self
             .candidates(&holder, None)?
             .0
             .into_iter()
-            .map(|c| c.model)
+            .map(|c| ListedModel {
+                name: c.model,
+                created: c.model_created,
+            })
             .collect();
         Ok(ModelList {
             session: holder.session.uid().unwrap_or_default(),
