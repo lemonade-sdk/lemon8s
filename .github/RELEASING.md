@@ -1,6 +1,6 @@
 # Releasing lemon8s
 
-For the first release, do the one-time setup before merging the pull request that adds this file. Its merge drafts v0.1.0-alpha, so right after merging, publish it from step 3.
+Every release is an alpha, and an admin makes it from GitHub, in three steps. Do the one-time setup before publishing the first one.
 
 ## One-time setup
 
@@ -10,17 +10,18 @@ In the repository's settings, as an admin:
 2. **Environments → New environment**, named `release`: add admins as **Required reviewers**, untick **Allow administrators to bypass configured protection rules**, and under **Deployment branches and tags**, allow only the tag rule `v*`.
 3. **General → Releases:** enable release immutability.
 4. **Rules → Rulesets → New tag ruleset**, targeting `v*` and **Active**: restrict creations, updates, and deletions, and let **Repository admin** bypass it **Always**.
-5. **Rules → Rulesets**, for `main`: require the **Checks** status check.
 
 Then, under **Issues → Labels**, add `breaking` and `fix`.
+
+After publishing the first release, make the package public: in the organization's **Packages**, open **charts/lemon8s**, then **Package settings → Change visibility → Public**, which can't be undone. Check that `helm pull oci://ghcr.io/lemonade-sdk/charts/lemon8s --version 0.1.0-alpha` works on a computer that isn't logged in to ghcr.io.
 
 ## Release
 
 ### 1. Prepare
 
-In **Actions → Prepare release → Run workflow**, keep `main`, and enter the next version: `0.1.1-alpha` for fixes, or `0.2.0-alpha` for a breaking change. When the run passes, open the link in its summary and create the pull request.
+Open [Chart.yaml](../deploy/chart/lemon8s/Chart.yaml) in GitHub's editor, set `version` to the next alpha, such as `0.1.1-alpha` for fixes or `0.2.0-alpha` for a breaking change, and commit it to a new branch, which starts a pull request. On that branch, set the `--version` in the README's `helm install` command, in Try it's step 2, to the same version.
 
-Check: the pull request changes only the version.
+Check: the pull request changes only those two lines, and **Checks** passes. It fails if the two versions differ, or if the new one isn't an alpha newer than the latest release.
 
 ### 2. Merge
 
@@ -32,7 +33,7 @@ Check: **Releases** has a draft, `v<version>`, marked **Pre-release**, with `lem
 
 Edit the draft. For a breaking change, add the upgrade steps and the expected downtime below the warning. Keep the warning first and **Set as a pre-release** ticked. Then **Publish release**. In the **Release** run that starts, choose **Review deployments**, then **Approve and deploy**.
 
-Check: the run passes, and [Verify a release](#verify-a-release) succeeds. For the first release, then make the package public: in the organization's **Packages**, open **charts/lemon8s**, then **Package settings → Change visibility → Public**, which can't be undone. Check that `helm pull oci://ghcr.io/lemonade-sdk/charts/lemon8s --version 0.1.0-alpha` works on a computer that isn't logged in to ghcr.io.
+Check: the run passes, and [Verify a release](#verify-a-release) succeeds.
 
 ## Verify a release
 
@@ -51,7 +52,7 @@ Verifying is what protects users from an account with write access to this repos
 
 ## When something goes wrong
 
-- **Wrong version, before merging:** close the pull request and delete its `release/<version>` branch.
+- **Wrong version, before merging:** fix it on the pull request's branch, or close the pull request and delete its branch.
 - **Wrong version, after merging:** delete the draft, revert the release pull request, and prepare again.
 - **Missing labels:** add them, delete the draft, and re-run the merge commit's **Release** run.
 - **A failed Release run after publishing:** follow its error, then re-run the failed jobs. A published release can't change, so if the release itself is wrong, release the next patch.

@@ -5,5 +5,3 @@ type: application
 version: 0.1.0-alpha
 sources:
   - https://github.com/lemonade-sdk/lemon8s
-annotations:
-  lemon8s.io/maturity: alpha

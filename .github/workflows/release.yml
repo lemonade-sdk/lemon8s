@@ -7,19 +7,8 @@ on:
       - deploy/chart/lemon8s/Chart.yaml
   release:
     types: [published]
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - .github/scripts/release-version.sh
-      - deploy/chart/lemon8s/Chart.yaml
-      - README.md
-      - docs/playbooks/lemonade-on-kubernetes.md
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   HELM_VERSION: v4.3.2
@@ -31,7 +20,7 @@ defaults:
 
 jobs:
   package:
-    name: Package and check the chart
+    name: Package the chart
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -39,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
       epoch: ${{ steps.package.outputs.epoch }}
+      draft: ${{ steps.decide.outputs.draft }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,16 +43,33 @@ jobs:
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Check the version and the alpha marks, and package the chart
+      - name: Package the chart
         id: package
         run: |
-          version=$(bash .github/scripts/release-version.sh)
+          version=$(sed -n 's/^version: //p' deploy/chart/lemon8s/Chart.yaml)
           # The commit's time, not the checkout's, so that a rebuild at the tag matches the draft's archive byte for byte.
           epoch=$(git log -1 --format=%ct)
           SOURCE_DATE_EPOCH=$epoch helm package deploy/chart/lemon8s -d "$RUNNER_TEMP/chart"
           helm show chart "$RUNNER_TEMP/chart/lemon8s-$version.tgz"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
+
+      - name: Draft a release only if this push changed the version to an unreleased alpha
+        id: decide
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          previous=$(git show FETCH_HEAD:deploy/chart/lemon8s/Chart.yaml | sed -n 's/^version: //p')
+          if [[ $VERSION != "$previous" && $VERSION == *-alpha ]] &&
+            ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+            echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "This drafts nothing: the version is $VERSION, and was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Write the notes' alpha warning
         env:
@@ -119,7 +126,7 @@ jobs:
   draft:
     name: Draft the release
     needs: package
-    if: github.event_name == 'push' && github.repository == 'lemonade-sdk/lemon8s'
+    if: github.event_name == 'push' && needs.package.outputs.draft == 'true' && github.repository == 'lemonade-sdk/lemon8s'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
@@ -138,16 +145,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
         run: |
-          case $(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null) in
-            false)
-              echo "v$VERSION is already published."
-              exit 0
-              ;;
-            true)
-              echo "::error::v$VERSION already has a draft; delete the draft and re-run this job"
-              exit 1
-              ;;
-          esac
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::v$VERSION already has a release or a draft; delete the draft and re-run this job"
+            exit 1
+          fi
           previous=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           gh release create "v$VERSION" "$RUNNER_TEMP/chart/lemon8s-$VERSION.tgz" --draft --prerelease \
             --target "$GITHUB_SHA" --title "lemon8s $VERSION" --notes-file "$RUNNER_TEMP/chart/notes.md" \
