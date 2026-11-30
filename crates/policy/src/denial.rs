@@ -20,12 +20,11 @@ pub enum Denial {
         clearance: Label,
     },
     UnknownDeployment,
-    /// `trusted_for` holds only tags within the session's clearance.
-    DeploymentNotTrusted {
-        session: Label,
-        trusted_for: Label,
-    },
-    NoTrustedDeployment {
+    /// The deployment serves another label than the session's. It names neither, since the
+    /// deployment's can hold tags outside the session's clearance.
+    DeploymentServesOtherLabel,
+    /// No deployment of `model` serves the session's label.
+    NoDeploymentForLabel {
         model: String,
     },
     /// The deployment doesn't serve `model`, which the request named.
@@ -58,8 +57,8 @@ impl Denial {
             Denial::ExpiryBeyondMaximum { .. } => "expiry_beyond_maximum",
             Denial::LabelExceedsClearance { .. } => "label_exceeds_clearance",
             Denial::UnknownDeployment => "unknown_deployment",
-            Denial::DeploymentNotTrusted { .. } => "deployment_not_trusted",
-            Denial::NoTrustedDeployment { .. } => "no_trusted_deployment",
+            Denial::DeploymentServesOtherLabel => "deployment_serves_other_label",
+            Denial::NoDeploymentForLabel { .. } => "no_deployment_for_label",
             Denial::DeploymentServesOtherModel { .. } => "deployment_serves_other_model",
             Denial::NodeNotReady { .. } => "node_not_ready",
             Denial::DeploymentNotReady { .. } => "deployment_not_ready",

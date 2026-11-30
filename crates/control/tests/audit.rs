@@ -76,10 +76,13 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     assert_eq!(after_complete[2]["lemon8s.action"], "request_completed");
     assert!(matches!(
         denial(refused),
-        Denial::NoTrustedDeployment { .. }
+        Denial::NoDeploymentForLabel { .. }
     ));
     assert_eq!(after_refusal[3]["lemon8s.decision"], "forbid");
-    assert_eq!(after_refusal[3]["lemon8s.reason"], "no_trusted_deployment");
+    assert_eq!(
+        after_refusal[3]["lemon8s.reason"],
+        "no_deployment_for_label"
+    );
     let cut = &after_cut[5];
     for (field, value) in [
         ("lemon8s.action", "request_cut"),

@@ -32,14 +32,12 @@ pub fn within_clearance(label: &Label, clearance: &Label) -> Result<(), Denial> 
     }
 }
 
-/// An engine trusted for `trust` may serve a session at `label` only if it's within that.
-pub fn trusted(label: &Label, trust: &Label) -> Result<(), Denial> {
-    if label.is_subset(trust) {
+/// An engine labeled `engine` serves a session at `label` only if it's exactly that: each engine
+/// serves one label, so data of different labels never shares one.
+pub fn serves(label: &Label, engine: &Label) -> Result<(), Denial> {
+    if label == engine {
         Ok(())
     } else {
-        Err(Denial::DeploymentNotTrusted {
-            session: label.clone(),
-            trusted_for: trust.clone(),
-        })
+        Err(Denial::DeploymentServesOtherLabel)
     }
 }

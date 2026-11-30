@@ -113,7 +113,8 @@ struct Engine {
     uid: Option<String>,
     model_uid: Option<String>,
     served: String,
-    trust: Label,
+    /// The one label it serves: its `trustedFor` within its `Model`'s `approvedFor`.
+    label: Label,
     node: String,
     node_uid: Option<String>,
 }
@@ -331,7 +332,7 @@ impl Control {
             uid: deployment.uid(),
             model_uid: model.uid(),
             served: model.spec.name.clone(),
-            trust: Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for)),
+            label: Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for)),
             node: spec.node.clone(),
             node_uid: self
                 .get(&self.inner.stores.nodes, &spec.node)
@@ -421,10 +422,10 @@ impl Control {
                 ];
             }
         };
-        let trust = if engine.trust == Label::public() {
-            "public data only".to_owned()
+        let serves = if engine.label == Label::public() {
+            "serves public sessions only".to_owned()
         } else {
-            engine.trust.to_string()
+            format!("serves only sessions labeled {}", engine.label)
         };
         let node = &deployment.spec.node;
         let (status, reason, message) = match self.readiness(deployment) {
@@ -460,12 +461,7 @@ impl Control {
             ),
         };
         [
-            (
-                accepted,
-                true,
-                "Applied",
-                format!("effective trust: {trust}"),
-            ),
+            (accepted, true, "Applied", serves),
             (ready, status, reason, message),
         ]
     }
@@ -539,14 +535,14 @@ impl Control {
             .engines()
             .into_iter()
             .filter(|(e, _)| model.is_none_or(|m| e.served == m.as_str()))
-            .filter(|(e, _)| policy::trusted(&holder.label, &e.trust).is_ok())
+            .filter(|(e, _)| policy::serves(&holder.label, &e.label).is_ok())
             .partition(|(_, readiness)| readiness.is_ok());
         let unready: Vec<String> = unready.into_iter().map(|(e, _)| e.name).collect();
         if let Some(m) = model
             && ready.is_empty()
         {
             if unready.is_empty() {
-                return Err(Denial::NoTrustedDeployment {
+                return Err(Denial::NoDeploymentForLabel {
                     model: m.as_str().to_owned(),
                 }
                 .into());
@@ -652,7 +648,7 @@ impl Control {
         let engine = self
             .engine(&deployment)
             .map_err(|_| Denial::UnknownDeployment)?;
-        policy::trusted(&holder.label, &engine.trust.meet(&clearance))?;
+        policy::serves(&holder.label, &engine.label)?;
         match self.readiness(&deployment) {
             Ok(()) => Ok(engine),
             Err(Unready::NodeNotFound | Unready::NodeNotReady | Unready::NodeCordoned) => {
@@ -666,8 +662,8 @@ impl Control {
 
     /// Whether `request`'s session may still use it: the same live, unexpired session, its
     /// `User`, its clearance, and, once it has started, the same deployment, `Model`, and node,
-    /// with trust for it. Readiness isn't checked again, so a started stream finishes on a node
-    /// that has since gone not ready or been cordoned.
+    /// still serving exactly the session's label. Readiness isn't checked again, so a started
+    /// stream finishes on a node that has since gone not ready or been cordoned.
     fn still_allowed(&self, request: &Request) -> Result<(), Denial> {
         let session = self
             .get(&self.inner.stores.sessions, &request.session)
@@ -687,7 +683,7 @@ impl Control {
         let engine = self
             .engine(&deployment)
             .map_err(|_| Denial::UnknownDeployment)?;
-        policy::trusted(&label, &engine.trust.meet(&clearance))?;
+        policy::serves(&label, &engine.label)?;
         let same = engine.uid == started.deployment_uid
             && engine.model_uid == started.model_uid
             && engine.node_uid == started.node_uid;
@@ -734,8 +730,9 @@ impl Control {
     }
 
     /// Checks every open request against the caches as they are now, and ends those that no
-    /// longer pass: a deleted, expired, or replaced session or `User`; a narrowed clearance or
-    /// trust; a deleted or replaced deployment, `Model`, or node. While a watch has failed past
+    /// longer pass: a deleted, expired, or replaced session or `User`; a narrowed clearance; a
+    /// deployment that now serves another label; a deleted or replaced deployment, `Model`, or
+    /// node. While a watch has failed past
     /// `STALE_AFTER`, it ends them all. A cut can name a request whose `dispatch` hasn't returned
     /// yet, so register each stream before dispatching it.
     #[must_use = "the requests it returns are already ended: cut their streams"]

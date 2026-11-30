@@ -62,7 +62,8 @@ pub struct SessionSpec {
     pub expires_at: Time,
 }
 
-/// An engine serving one model on one node, named by `metadata.name`.
+/// An engine serving one model on one node, to sessions of exactly one label, named by
+/// `metadata.name`.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
     group = "lemon8s.io",
@@ -87,8 +88,9 @@ pub struct ModelDeploymentSpec {
     /// The `metadata.name` of the Model it serves.
     #[schemars(length(min = 1, max = 253))]
     pub model: String,
-    /// Tags the operator trusts this engine with; the effective trust is this intersected with
-    /// the Model's `approvedFor`.
+    /// Tags this engine serves. The engine's label is the tags both here and in its Model's
+    /// `approvedFor`, and it serves only sessions of exactly that label: a `[finance]` session
+    /// never goes to a `[finance, legal]` engine. Empty: public sessions only.
     #[schemars(with = "Tags")]
     pub trusted_for: Vec<String>,
     /// The Service in front of the engine pod, in this namespace and labeled
@@ -146,7 +148,8 @@ pub struct ModelSpec {
     /// Each file the model needs, by its role in Lemonade (`main`, `mmproj`, `vae`, and so on).
     #[schemars(with = "Checkpoints")]
     pub checkpoints: BTreeMap<String, Checkpoint>,
-    /// Tags whose data this model is approved to receive.
+    /// Tags whose data this model is approved to receive. Each engine of it serves the tags both
+    /// here and in its own `trustedFor`, and only sessions of exactly that label.
     #[schemars(with = "Tags")]
     pub approved_for: Vec<String>,
 }

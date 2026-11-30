@@ -24,8 +24,8 @@ pub enum ErrorCode {
 pub struct ErrorReply {
     pub code: ErrorCode,
     pub denial: Option<Denial>,
-    /// For `NotReady` from `open_request`: the deployments serving the model that are trusted
-    /// for the session.
+    /// For `NotReady` from `open_request`: the deployments serving the model at the session's
+    /// label.
     pub unready: Vec<String>,
 }
 
@@ -70,8 +70,8 @@ pub struct RequestOpened {
     pub session: String,
     pub label: Label,
     pub candidates: Vec<Candidate>,
-    /// Deployments trusted for the session that would be candidates if they were ready: with no
-    /// candidates, an empty list means nothing is trusted, and a full one that nothing is ready.
+    /// Deployments at the session's label that would be candidates if they were ready: with no
+    /// candidates, an empty list means none serves the label, and a full one that none is ready.
     pub unready: Vec<String>,
 }
 

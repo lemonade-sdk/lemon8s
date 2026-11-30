@@ -176,10 +176,10 @@ async fn a_narrowed_clearance_refuses_the_session_and_cuts_its_streams() {
     put(&mut world.sessions, session("key-l", &alice, &["legal"]));
     put(
         &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
+        deployment(DEPLOYMENT, NODE, &["legal"]),
     );
     let legal = started(&world, "key-l", DEPLOYMENT);
-    let finance = started(&world, "key-a", DEPLOYMENT);
+    let finance = started(&world, "key-a", OTHER_DEPLOYMENT);
 
     put(&mut world.users, user("alice", &["finance"]));
 
@@ -328,29 +328,26 @@ async fn a_session_replaced_under_the_same_key_cuts_the_old_ones_streams() {
 }
 
 #[tokio::test]
-async fn effective_trust_is_the_deployments_within_the_models_approval() {
+async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
     let mut world = World::new();
     let alice = user("alice", &["finance", "legal"]);
     put(&mut world.sessions, session("key-l", &alice, &["legal"]));
     put(
         &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
+        deployment(DEPLOYMENT, NODE, &["legal"]),
     );
     let legal = started(&world, "key-l", DEPLOYMENT);
 
     put(&mut world.models, model("qwen3", MODEL, &["finance"]));
 
-    assert!(matches!(
-        cut(&world).as_slice(),
-        [(request, Denial::DeploymentNotTrusted { .. })] if *request == legal
-    ));
+    assert_eq!(cut(&world), [(legal, Denial::DeploymentServesOtherLabel)]);
     assert_eq!(
         denial(
             world
                 .control
                 .open_request(&key_hash("key-l"), Some(&name(MODEL)))
         ),
-        Denial::NoTrustedDeployment {
+        Denial::NoDeploymentForLabel {
             model: MODEL.to_owned()
         }
     );
@@ -361,45 +358,80 @@ async fn effective_trust_is_the_deployments_within_the_models_approval() {
     assert_eq!(
         (request.candidates.as_slice(), request.unready.as_slice()),
         (&[][..], &[][..]),
-        "automatic routing finds nothing trusted, and isn't refused"
+        "automatic routing finds nothing at the label, and isn't refused"
     );
-    assert!(matches!(
+    assert_eq!(
         denial(
             world
                 .control
                 .dispatch(&key_hash("key-l"), request.request, &name(DEPLOYMENT))
         ),
-        Denial::DeploymentNotTrusted { .. }
-    ));
+        Denial::DeploymentServesOtherLabel
+    );
 }
 
 #[tokio::test]
-async fn a_refusal_names_no_tags_outside_the_sessions_clearance() {
+async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
     let mut world = World::new();
-    let alice = user("alice", &["finance", "legal"]);
-    put(&mut world.sessions, session("key-l", &alice, &["legal"]));
-    put(&mut world.models, model("qwen3", MODEL, &["finance", "hr"]));
     put(
         &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance", "hr"]),
+        deployment(OTHER_DEPLOYMENT, OTHER_NODE, &["finance", "legal"]),
     );
-    let request = world
-        .control
-        .open_request(&key_hash("key-l"), None)
-        .unwrap()
-        .request;
+    put(
+        &mut world.deployments,
+        deployment("engine-public", NODE, &[]),
+    );
+    put(
+        &mut world.endpoint_slices,
+        endpoint_slice("engine-public", NODE, true),
+    );
+    let alice = user("alice", &["finance", "legal"]);
+    put(&mut world.sessions, session("key-p", &alice, &[]));
 
-    assert_eq!(
-        denial(
-            world
-                .control
-                .dispatch(&key_hash("key-l"), request, &name(DEPLOYMENT))
-        ),
-        Denial::DeploymentNotTrusted {
-            session: Label::new(["legal"]),
-            trusted_for: Label::new(["finance"]),
-        }
+    let candidates = |key: &str| -> Vec<String> {
+        let opened = world.control.open_request(&key_hash(key), None).unwrap();
+        opened
+            .candidates
+            .into_iter()
+            .map(|c| c.deployment)
+            .collect()
+    };
+    assert_eq!(candidates("key-a"), [DEPLOYMENT]);
+    assert_eq!(candidates("key-p"), ["engine-public"]);
+    for (key, elsewhere) in [
+        ("key-a", OTHER_DEPLOYMENT),
+        ("key-a", "engine-public"),
+        ("key-p", DEPLOYMENT),
+    ] {
+        let request = world
+            .control
+            .open_request(&key_hash(key), None)
+            .unwrap()
+            .request;
+        assert_eq!(
+            denial(
+                world
+                    .control
+                    .dispatch(&key_hash(key), request, &name(elsewhere))
+            ),
+            Denial::DeploymentServesOtherLabel,
+            "{key} on {elsewhere}"
+        );
+    }
+    started(&world, "key-a", DEPLOYMENT);
+}
+
+#[tokio::test]
+async fn a_stream_is_cut_when_its_engine_comes_to_serve_another_label() {
+    let mut world = World::new();
+    let finance = started(&world, "key-a", DEPLOYMENT);
+
+    put(
+        &mut world.deployments,
+        deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
     );
+
+    assert_eq!(cut(&world), [(finance, Denial::DeploymentServesOtherLabel)]);
 }
 
 #[tokio::test]
@@ -428,7 +460,7 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
         assert_eq!(
             request.unready,
             [OTHER_DEPLOYMENT, DEPLOYMENT],
-            "nothing is ready, rather than nothing trusted"
+            "nothing is ready, rather than nothing at the label"
         );
         let refused =
             world

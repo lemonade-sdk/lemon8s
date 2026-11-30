@@ -1,4 +1,5 @@
-//! The two tag rules: a session within its person's clearance, and within its engine's trust.
+//! The two tag rules: a session within its person's clearance, and on an engine of exactly its
+//! label.
 
 use policy::{Denial, Label};
 
@@ -19,18 +20,25 @@ fn a_session_is_usable_only_within_its_persons_clearance() {
 }
 
 #[test]
-fn an_engine_serves_a_session_only_within_its_trust() {
-    let trust = Label::new(["finance", "legal"]).meet(&Label::new(["finance"]));
+fn an_engine_serves_only_sessions_of_exactly_its_label() {
+    let engine = Label::new(["finance", "legal"]).meet(&Label::new(["finance", "hr", "legal"]));
 
-    assert_eq!(trust, Label::new(["finance"]));
-    assert_eq!(policy::trusted(&Label::new(["finance"]), &trust), Ok(()));
+    assert_eq!(engine, Label::new(["finance", "legal"]));
     assert_eq!(
-        policy::trusted(&Label::new(["legal"]), &trust),
-        Err(Denial::DeploymentNotTrusted {
-            session: Label::new(["legal"]),
-            trusted_for: trust,
-        })
+        policy::serves(&Label::new(["legal", "finance"]), &engine),
+        Ok(())
     );
+    for other in [
+        Label::new(["finance"]),
+        Label::new(["finance", "hr", "legal"]),
+        Label::public(),
+    ] {
+        assert_eq!(
+            policy::serves(&other, &engine),
+            Err(Denial::DeploymentServesOtherLabel)
+        );
+    }
+    assert_eq!(policy::serves(&Label::public(), &Label::public()), Ok(()));
     assert_eq!(
         Label::new(["legal", "finance"]).to_string(),
         "finance,legal"

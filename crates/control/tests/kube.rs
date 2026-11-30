@@ -853,7 +853,7 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
         "another writer's condition stays: {conditions:?}"
     );
     let accepted = conditions.iter().find(|c| c.type_ == "Accepted").unwrap();
-    assert_eq!(accepted.message, "effective trust: finance");
+    assert_eq!(accepted.message, "serves only sessions labeled finance");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         deployments
