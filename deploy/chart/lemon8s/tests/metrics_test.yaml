@@ -63,3 +63,16 @@ tests:
       - equal:
           path: metadata.labels["app.kubernetes.io/instance"]
           value: lemonade
+
+  - it: renders a label it already sets once, with your value
+    set:
+      metrics.podMonitor.enabled: true
+      metrics.podMonitor.labels:
+        app.kubernetes.io/managed-by: argocd
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/managed-by"]
+          value: argocd
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: lemon8s
