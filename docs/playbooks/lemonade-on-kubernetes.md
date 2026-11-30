@@ -76,17 +76,17 @@ models:
 ```
 
 ```bash
-helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values -f models.yaml --timeout 30m
+helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values -f models.yaml --wait --timeout 30m
 ```
 
-- **First install:** the download happens while the pod shows `Init:0/1`, so give a large model a `--timeout` longer than Helm's default of 5 minutes.
+- **First install:** the download happens while the pod shows `Init:0/1`, so add `--wait`, and give a large model a `--timeout` longer than Helm's default of 5 minutes.
 - **Fields:** `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` mean what they mean in Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md). `recipe` must be `llamacpp`, since only GGUF files are checked. A vision model adds an `mmproj` role beside `main`.
 - **Pins:** each file is named by its path in the repository. Pin every file a role loads, including each shard of a split GGUF: the pod refuses a role whose files differ from the list.
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`, as in `curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF/tree/main?recursive=true"`.
   - A file with no `lfs` entry isn't in LFS, so pin it with `sha256sum` on a downloaded copy.
   - Quote each pin, so that YAML reads it as text.
-- **Cost of the check:** files are checked at every start. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds to each start. That's on local NVMe; network storage takes longer on every start.
-- **The check runs only at start.** Until the next start, anyone with the API key can pull a model again, including a declared one.
+- **Cost of the check:** files are checked each time the pod starts. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds. That's on local NVMe; network storage takes longer.
+- **The check runs when the pod starts,** not when Lemonade's container restarts inside it, as after an OOM kill. Until the pod is replaced, anyone with the API key can pull a model again, including a declared one. To check the files again, replace the pod: `kubectl -n lemonade rollout restart deploy/lemonade`.
 - **A file that differs from its pin:** Lemonade doesn't start, and `kubectl -n lemonade logs deploy/lemonade -c models` shows the file's `FAILED` line. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. Check the pin, or download the model again:
   1. Remove it from `models` and upgrade.
   2. Run `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
