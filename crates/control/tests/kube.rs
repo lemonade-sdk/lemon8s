@@ -38,6 +38,8 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(30);
+/// Room for the garbage collector of a fresh cluster to start and rediscover resources.
+const COLLECTOR_TIMEOUT: Duration = Duration::from_secs(90);
 const RBAC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rbac.json");
 const ADMISSION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/admission.json");
 /// The namespace `rbac.json` and `admission.json` name, wherever an install's namespace goes.
@@ -325,6 +327,38 @@ impl Cluster {
             .unwrap();
     }
 
+    /// Waits until `session` is deleted, by its UID; `what` says what didn't happen otherwise.
+    async fn until_gone(&self, session: &Session, what: &str) {
+        let uid = session.uid().unwrap();
+        let name = session.name_any();
+        let gone = await_condition(self.api::<Session>(), &name, conditions::is_deleted(&uid));
+        tokio::time::timeout(SYNC_TIMEOUT, gone)
+            .await
+            .unwrap_or_else(|_| panic!("{what}"))
+            .unwrap();
+    }
+
+    /// Waits until the garbage collector tracks Users and Sessions. It learns of new custom
+    /// resources only when it next rediscovers resources, so on a fresh cluster it can miss a
+    /// Session's owner for a while, and then delete the Session rather than orphan it.
+    async fn until_collector_tracks_sessions(&self) {
+        let owner = self.create(&user("collector-probe", &[])).await;
+        let probe = self
+            .create(&common::session("key-collector-probe", &owner, &[]))
+            .await;
+        self.api::<User>()
+            .delete("collector-probe", &DeleteParams::background())
+            .await
+            .unwrap();
+        let uid = probe.uid().unwrap();
+        let name = probe.name_any();
+        let collected = await_condition(self.api::<Session>(), &name, conditions::is_deleted(&uid));
+        tokio::time::timeout(COLLECTOR_TIMEOUT, collected)
+            .await
+            .expect("the garbage collector never collected a Session")
+            .unwrap();
+    }
+
     /// Sets or clears the test finalizer that keeps `name` from going while it's deleted.
     async fn hold<K>(&self, name: &str, held: bool)
     where
@@ -577,6 +611,7 @@ async fn the_api_server_enforces_the_model_rules() {
 #[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
 async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     let cluster = Cluster::connect().await;
+    cluster.until_collector_tracks_sessions().await;
     let [alice, bob] = cluster.configure(true).await;
     let (control, _running) = cluster.control(cluster.config.clone()).await;
 
@@ -845,6 +880,44 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
+async fn control_sweeps_ended_sessions_on_its_rbac() {
+    let cluster = Cluster::connect().await;
+    let installed = cluster.apply(RBAC).await;
+    let account = format!(
+        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
+        cluster.namespace
+    );
+    let bob = cluster.create(&user("bob", &["finance"])).await;
+    let mut expired = common::session("key-b", &bob, &["finance"]);
+    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    let expired = cluster.create(&expired).await;
+    let as_control = impersonating(cluster.config.clone(), &account, &[]);
+    let (_control, _running) = cluster.control(as_control).await;
+
+    cluster
+        .until_gone(
+            &expired,
+            "control never deleted a session expired at its start",
+        )
+        .await;
+    let mut late = common::session("key-late", &bob, &["finance"]);
+    late.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    let late = cluster.create(&late).await;
+    cluster
+        .until_gone(
+            &late,
+            "control never deleted a session that arrived expired",
+        )
+        .await;
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
 async fn control_runs_on_its_rbac_alone() {
     let cluster = Cluster::connect().await;
     let installed = cluster.apply(RBAC).await;
@@ -854,19 +927,9 @@ async fn control_runs_on_its_rbac_alone() {
     );
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
     let [_, bob] = cluster.configure(true).await;
-    let mut expired = common::session("key-b", &bob, &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
-    let expired = cluster.create(&expired).await;
     let (_control, _running) = cluster.control(as_control.clone()).await;
     let as_control = Client::try_from(as_control).unwrap();
 
-    let key = String::from(key_hash("key-b"));
-    let uid = expired.uid().unwrap();
-    let swept = await_condition(cluster.api::<Session>(), &key, conditions::is_deleted(&uid));
-    tokio::time::timeout(SYNC_TIMEOUT, swept)
-        .await
-        .expect("control, on its RBAC, never deleted the expired session")
-        .unwrap();
     let mut orphan = deployment("engine-orphan", &cluster.node, &["finance"]);
     orphan.spec.model = "missing".to_owned();
     cluster.create(&orphan).await;
@@ -1056,6 +1119,7 @@ async fn only_operators_create_sessions_each_with_one_user_owner() {
 #[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
 async fn a_sessions_owner_never_changes_though_it_can_be_removed() {
     let cluster = Cluster::connect().await;
+    cluster.until_collector_tracks_sessions().await;
     let mut installed = cluster.apply(RBAC).await;
     installed.extend(cluster.apply(ADMISSION).await);
     let account = format!(

@@ -28,6 +28,10 @@ pub enum Denial {
     NoTrustedDeployment {
         model: String,
     },
+    /// The deployment doesn't serve `model`, which the request named.
+    DeploymentServesOtherModel {
+        model: String,
+    },
     NodeNotReady {
         node: String,
     },
@@ -56,6 +60,7 @@ impl Denial {
             Denial::UnknownDeployment => "unknown_deployment",
             Denial::DeploymentNotTrusted { .. } => "deployment_not_trusted",
             Denial::NoTrustedDeployment { .. } => "no_trusted_deployment",
+            Denial::DeploymentServesOtherModel { .. } => "deployment_serves_other_model",
             Denial::NodeNotReady { .. } => "node_not_ready",
             Denial::DeploymentNotReady { .. } => "deployment_not_ready",
             Denial::UnknownRequest => "unknown_request",

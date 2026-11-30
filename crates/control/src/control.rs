@@ -72,11 +72,23 @@ struct Requests {
     open: BTreeMap<u64, Request>,
 }
 
+impl Requests {
+    /// `request`, if `holder`'s session owns it as the same object it was opened under: a
+    /// gateway acts only on requests of sessions whose keys pass through it.
+    fn of(&mut self, request: u64, holder: &Holder) -> Option<&mut Request> {
+        self.open.get_mut(&request).filter(|r| {
+            r.session == holder.session.name_any() && r.session_uid == holder.session.uid()
+        })
+    }
+}
+
 struct Request {
     /// The `Session`'s name: its key hash.
     session: String,
     session_uid: Option<String>,
     user_uid: Option<String>,
+    /// The model the client named, which every deployment it starts on must serve.
+    model: Option<String>,
     started: Option<Started>,
 }
 
@@ -495,16 +507,18 @@ impl Control {
                     session: holder.session.name_any(),
                     session_uid: holder.session.uid(),
                     user_uid: holder.user.uid(),
+                    model: model.map(|m| m.as_str().to_owned()),
                     started: None,
                 },
             );
+            // Before the lock goes, so no cut of the request is audited before its opening.
+            Audit {
+                request: Some(request),
+                ..audit
+            }
+            .write(Ok(()));
             request
         };
-        Audit {
-            request: Some(request),
-            ..audit
-        }
-        .write(Ok(()));
         Ok(RequestOpened {
             request,
             session: holder.session.uid().unwrap_or_default(),
@@ -570,41 +584,42 @@ impl Control {
         })
     }
 
-    /// The key's session must own `request`: a gateway acts only on requests of sessions whose
-    /// keys pass through it.
-    fn request_of(&self, key: &KeyHash, request: u64) -> Result<Holder, ErrorReply> {
-        let holder = self.holder(key)?;
-        match self.inner.requests.lock().open.get(&request) {
-            Some(r) if r.session == holder.session.name_any() => Ok(holder),
-            _ => Err(Denial::UnknownRequest.into()),
-        }
-    }
-
     /// Re-authorizes the request, binds it to `deployment` and starts it. Returns the node it
-    /// runs on.
+    /// runs on. Register the request's stream before calling this: a cut can arrive before it
+    /// returns.
     pub fn dispatch(
         &self,
         key: &KeyHash,
         request: u64,
         deployment: &Name,
     ) -> Result<String, ErrorReply> {
-        let holder = self.request_of(key, request)?;
-        // Placed under the lock, so a recheck sees the request either unstarted, before this
-        // reads the caches, or started.
-        let placed = {
-            let mut requests = self.inner.requests.lock();
-            match requests.open.get_mut(&request) {
-                None => Err(Denial::UnknownRequest),
-                Some(open) if open.started.is_some() => Err(Denial::RequestNotUnstarted),
-                Some(open) => self.place(&holder, deployment.as_str()).inspect(|engine| {
+        let holder = self.holder(key)?;
+        // Under the lock, a recheck sees the request either unstarted, before this reads the
+        // caches, or started, and can't audit its cut before this audits the grant.
+        let mut requests = self.inner.requests.lock();
+        let Some(open) = requests.of(request, &holder) else {
+            return Err(Denial::UnknownRequest.into());
+        };
+        let placed = if open.started.is_some() {
+            Err(Denial::RequestNotUnstarted)
+        } else {
+            self.place(&holder, deployment.as_str())
+                .and_then(|engine| match &open.model {
+                    Some(model) if *model != engine.served => {
+                        Err(Denial::DeploymentServesOtherModel {
+                            model: model.clone(),
+                        })
+                    }
+                    _ => Ok(engine),
+                })
+                .inspect(|engine| {
                     open.started = Some(Started {
                         deployment: engine.name.clone(),
                         deployment_uid: engine.uid.clone(),
                         model_uid: engine.model_uid.clone(),
                         node_uid: engine.node_uid.clone(),
                     });
-                }),
-            }
+                })
         };
         let audit = Audit {
             request: Some(request),
@@ -683,21 +698,17 @@ impl Control {
         }
     }
 
-    /// Ends a started request, if its session may still use it; ended either way.
+    /// Ends a started request, if its session may still use it; ended either way. A cut, a
+    /// completion, or a failure ends a request once: the others find it gone.
     pub fn complete_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
-        let holder = self.request_of(key, request)?;
-        let checked = {
-            let mut requests = self.inner.requests.lock();
-            match requests.open.get(&request) {
-                None => Err(Denial::UnknownRequest),
-                Some(r) if r.started.is_none() => Err(Denial::RequestNotStarted),
-                Some(r) => {
-                    let checked = self.still_allowed(r);
-                    requests.open.remove(&request);
-                    checked
-                }
-            }
+        let holder = self.holder(key)?;
+        let mut requests = self.inner.requests.lock();
+        let checked = match requests.of(request, &holder) {
+            None => return Err(Denial::UnknownRequest.into()),
+            Some(r) if r.started.is_none() => return Err(Denial::RequestNotStarted.into()),
+            Some(r) => self.still_allowed(r),
         };
+        requests.open.remove(&request);
         Audit {
             request: Some(request),
             ..Audit::of("request_completed", &holder)
@@ -708,8 +719,12 @@ impl Control {
 
     /// Ends a request that didn't complete, started or not, without checking it again.
     pub fn fail_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
-        let holder = self.request_of(key, request)?;
-        self.inner.requests.lock().open.remove(&request);
+        let holder = self.holder(key)?;
+        let mut requests = self.inner.requests.lock();
+        if requests.of(request, &holder).is_none() {
+            return Err(Denial::UnknownRequest.into());
+        }
+        requests.open.remove(&request);
         Audit {
             request: Some(request),
             ..Audit::of("request_failed", &holder)
@@ -721,7 +736,8 @@ impl Control {
     /// Checks every open request against the caches as they are now, and ends those that no
     /// longer pass: a deleted, expired, or replaced session or `User`; a narrowed clearance or
     /// trust; a deleted or replaced deployment, `Model`, or node. While a watch has failed past
-    /// `STALE_AFTER`, it ends them all.
+    /// `STALE_AFTER`, it ends them all. A cut can name a request whose `dispatch` hasn't returned
+    /// yet, so register each stream before dispatching it.
     #[must_use = "the requests it returns are already ended: cut their streams"]
     pub fn recheck(&self) -> Vec<Cut> {
         let current = self.current();
@@ -785,11 +801,11 @@ impl Control {
             .map(|()| self.inner.stores.sessions.len())
     }
 
-    /// How long until control must act on something no watch reports: the earliest end of a
-    /// session (its `expiresAt`, or its creation plus the maximum lifetime, if earlier), or a
-    /// failing watch reaching `STALE_AFTER`, still ahead.
-    pub(crate) fn next_deadline(&self) -> Option<Duration> {
-        let now = Timestamp::now();
+    /// How long after `now`, by the wall clock and the monotonic one, control must act on
+    /// something no watch reports: the earliest end of a session (its `expiresAt`, or its
+    /// creation plus the maximum lifetime, if earlier), or a failing watch reaching
+    /// `STALE_AFTER`, after `now`.
+    pub(crate) fn next_deadline(&self, now: (Timestamp, Instant)) -> Option<Duration> {
         let expiry = self
             .inner
             .stores
@@ -797,19 +813,40 @@ impl Control {
             .state()
             .iter()
             .map(|s| s.spec.expires_at.0.min(self.latest(s)))
-            .filter(|at| *at > now)
+            .filter(|at| *at > now.0)
             .min()
-            .map(|at| at.duration_since(now).unsigned_abs());
+            .map(|at| at.duration_since(now.0).unsigned_abs());
         let stale = self
             .inner
             .failing
             .lock()
             .values()
             .map(|since| *since + STALE_AFTER)
-            .filter(|at| *at > Instant::now())
+            .filter(|at| *at > now.1)
             .min()
-            .map(|at| at.saturating_duration_since(Instant::now()));
+            .map(|at| at - now.1);
         expiry.into_iter().chain(stale).min()
+    }
+
+    /// Whether a session ended, or a failing watch reached `STALE_AFTER`, after `from` and by
+    /// `to`, each a time by the wall clock and by the monotonic one.
+    pub(crate) fn passed(&self, from: (Timestamp, Instant), to: (Timestamp, Instant)) -> bool {
+        let ended = self
+            .inner
+            .stores
+            .sessions
+            .state()
+            .iter()
+            .map(|s| s.spec.expires_at.0.min(self.latest(s)))
+            .any(|at| from.0 < at && at <= to.0);
+        let stale = self
+            .inner
+            .failing
+            .lock()
+            .values()
+            .map(|since| *since + STALE_AFTER)
+            .any(|at| from.1 < at && at <= to.1);
+        ended || stale
     }
 
     /// At a deadline: signals `changes`, so the gateway's recheck cuts.
@@ -827,6 +864,8 @@ impl Control {
             .sessions
             .state()
             .iter()
+            // One already being deleted waits for a finalizer, which a DELETE won't hurry.
+            .filter(|s| s.meta().deletion_timestamp.is_none())
             .filter(|s| s.spec.expires_at.0.min(self.latest(s)) <= now)
             .map(|s| (s.name_any(), s.uid()))
             .collect();
@@ -842,11 +881,15 @@ impl Control {
                 Ok(_) => {}
                 // Gone, or replaced by a session of the same name.
                 Err(kube::Error::Api(status)) if status.code == 404 || status.code == 409 => {}
-                Err(error) => tracing::event!(
-                    tracing::Level::WARN,
-                    { error.r#type = api_failure(&error) },
-                    "deleting an expired session failed"
-                ),
+                // The next sweep tries again; one call and one line per sweep while it fails.
+                Err(error) => {
+                    tracing::event!(
+                        tracing::Level::WARN,
+                        { error.r#type = api_failure(&error) },
+                        "deleting an expired session failed"
+                    );
+                    return;
+                }
             }
         }
     }
@@ -912,6 +955,7 @@ mod tests {
     use k8s_openapi::jiff::{SignedDuration, Timestamp};
     use kube::runtime::{reflector, watcher};
     use kube::{Api, Client, Config};
+    use tokio::time::Instant;
 
     use super::{Control, STALE_AFTER, Stores};
     use crate::crd::{Session, SessionSpec, User};
@@ -933,7 +977,10 @@ mod tests {
             "lemonade",
             Duration::from_secs(3600),
         );
-        assert_eq!(control.next_deadline(), None);
+        assert_eq!(
+            control.next_deadline((Timestamp::now(), Instant::now())),
+            None
+        );
 
         sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
             metadata: ObjectMeta {
@@ -946,7 +993,9 @@ mod tests {
                 expires_at: Time(Timestamp::now() + SignedDuration::from_mins(10)),
             },
         }));
-        let expiry = control.next_deadline().unwrap();
+        let expiry = control
+            .next_deadline((Timestamp::now(), Instant::now()))
+            .unwrap();
         assert!(expiry > Duration::from_secs(590) && expiry <= Duration::from_secs(600));
 
         sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
@@ -961,18 +1010,39 @@ mod tests {
                 expires_at: Time(Timestamp::now() + SignedDuration::from_hours(2)),
             },
         }));
-        let capped = control.next_deadline().unwrap();
+        let capped = control
+            .next_deadline((Timestamp::now(), Instant::now()))
+            .unwrap();
         assert!(
             capped > Duration::from_secs(290) && capped <= Duration::from_secs(300),
             "a session ends at its creation plus the maximum, if that's before its expiry"
         );
 
         control.observe::<User>(&Err(watcher::Error::NoResourceVersion));
-        assert_eq!(control.next_deadline(), Some(STALE_AFTER));
+        assert_eq!(
+            control.next_deadline((Timestamp::now(), Instant::now())),
+            Some(STALE_AFTER)
+        );
         tokio::time::advance(STALE_AFTER).await;
         assert!(
-            control.next_deadline().unwrap() > STALE_AFTER,
+            control
+                .next_deadline((Timestamp::now(), Instant::now()))
+                .unwrap()
+                > STALE_AFTER,
             "a watch already past STALE_AFTER sets no deadline"
         );
+
+        // What a wake-up acts on, whatever woke it: deadlines between the last one and now.
+        let wall = Timestamp::now();
+        let failed = Instant::now() - STALE_AFTER;
+        let four = wall + SignedDuration::from_mins(4);
+        let six = wall + SignedDuration::from_mins(6);
+        assert!(!control.passed((wall, failed), (four, failed)));
+        assert!(control.passed((wall, failed), (six, failed)));
+        assert!(control.passed((wall, failed), (wall, failed + STALE_AFTER)));
+        assert!(!control.passed(
+            (wall, failed + STALE_AFTER),
+            (wall, failed + STALE_AFTER * 2)
+        ));
     }
 }

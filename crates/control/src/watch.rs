@@ -23,6 +23,7 @@ use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::task::JoinSet;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::control::{CONDITION_TYPES, Control, Stores};
 use crate::crd::{Model, ModelDeployment, Session, User};
@@ -39,6 +40,8 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 /// How long any call waits for the API server to answer: past a healthy watch's silences, so it
 /// catches only a dead connection, such as one under a list.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often control sweeps ended sessions besides at each deadline.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 
 /// A failed call to the API server, without its message, which can name a person: the object
 /// the call was about, or the user it ran as.
@@ -108,29 +111,42 @@ async fn mirror<K>(
     }
 }
 
-/// Wakes control at each deadline no watch reports, once its caches have synced. Each sweep runs
-/// in a task of its own, so cuts go on while the API server is unreachable.
+/// Wakes control at each deadline no watch reports, once its caches have synced, and sweeps at
+/// each deadline and every `SWEEP_INTERVAL`, which also catches a session that arrived already
+/// ended or a delete that failed. One sweep runs at a time, in a task of its own, so cuts go on
+/// while the API server is unreachable.
 async fn deadlines(control: Control) {
+    let mut since = (Timestamp::now(), Instant::now());
     control.synced().await;
     let mut sweeps = JoinSet::new();
-    let swept = control.clone();
-    sweeps.spawn(async move { swept.sweep().await });
+    let mut sweep_interval = tokio::time::interval(SWEEP_INTERVAL);
+    sweep_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut updates = control.updates();
+    let mut sweep = false;
     loop {
-        let next = control.next_deadline();
+        // One `now` for both what has passed and what's next, so no deadline falls between.
+        let now = (Timestamp::now(), Instant::now());
+        if control.passed(since, now) {
+            control.deadline_reached();
+            sweep = true;
+        }
+        since = now;
+        while sweeps.try_join_next().is_some() {}
+        if sweep && sweeps.is_empty() {
+            let swept = control.clone();
+            sweeps.spawn(async move { swept.sweep().await });
+        }
+        sweep = false;
+        let next = control.next_deadline(now);
         tokio::select! {
             () = async {
                 match next {
                     Some(wait) => tokio::time::sleep(wait).await,
                     None => future::pending().await,
                 }
-            } => {
-                control.deadline_reached();
-                while sweeps.try_join_next().is_some() {}
-                let swept = control.clone();
-                sweeps.spawn(async move { swept.sweep().await });
-            }
+            } => {}
             sent = updates.changed() => if sent.is_err() { return },
+            _ = sweep_interval.tick() => sweep = true,
         }
     }
 }
@@ -342,10 +358,155 @@ fn error_policy(
 
 #[cfg(test)]
 mod tests {
-    use kube::core::Status;
-    use kube::runtime::watcher;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
-    use super::{api_failure, watch_failure};
+    use k8s_openapi::api::core::v1::Node;
+    use k8s_openapi::api::discovery::v1::EndpointSlice;
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
+    use k8s_openapi::jiff::{SignedDuration, Timestamp};
+    use kube::core::Status;
+    use kube::runtime::reflector::{self, store::Writer};
+    use kube::runtime::watcher;
+    use kube::{Api, Client, Config};
+    use tokio::net::TcpListener;
+    use tokio::time::Instant;
+
+    use super::{api_failure, deadlines, watch_failure};
+    use crate::control::{Control, STALE_AFTER, Stores};
+    use crate::crd::{Model, ModelDeployment, Session, SessionSpec, User};
+
+    /// Control deleting sessions through `client`, with every kind but `EndpointSlice` listed.
+    fn control_through(client: Client) -> (Control, Writer<Session>) {
+        let (sessions, writer) = reflector::store();
+        let control = Control::new(
+            Stores {
+                users: reflector::store().0,
+                sessions,
+                models: reflector::store().0,
+                deployments: reflector::store().0,
+                nodes: reflector::store().0,
+                endpoint_slices: reflector::store().0,
+            },
+            Api::namespaced(client, "lemonade"),
+            "lemonade",
+            Duration::from_secs(3600),
+        );
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        (control, writer)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_deadline_cuts_at_the_first_wake_up_after_it_even_before_sync() {
+        let unreachable = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap()));
+        let (control, _sessions) = control_through(unreachable.unwrap());
+        let mut changes = control.changes();
+        tokio::spawn(deadlines(control.clone()));
+        // Into its wait for the caches.
+        tokio::task::yield_now().await;
+
+        // A watch reaches STALE_AFTER while control waits for its caches.
+        control.observe::<Model>(&Err(watcher::Error::NoResourceVersion));
+        tokio::time::advance(STALE_AFTER + Duration::from_secs(1)).await;
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        changes.mark_unchanged();
+        tokio::time::timeout(Duration::from_millis(1), changes.changed())
+            .await
+            .expect("a deadline passed before sync didn't cut")
+            .unwrap();
+
+        // Another falls between two sweep ticks, and cuts then, not at the next tick.
+        control.observe::<Node>(&Err(watcher::Error::NoResourceVersion));
+        let failed = Instant::now();
+        changes.mark_unchanged();
+        changes.changed().await.unwrap();
+        assert_eq!(failed.elapsed(), STALE_AFTER);
+    }
+
+    /// An API server that counts each connection, then holds it open without answering, or,
+    /// unless `hold`, drops it at once. Returns its URL and the count.
+    async fn api_server(hold: bool) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(AtomicUsize::new(0));
+        tokio::spawn({
+            let accepted = accepted.clone();
+            async move {
+                let mut unanswered = Vec::new();
+                loop {
+                    let connection = listener.accept().await.unwrap();
+                    accepted.fetch_add(1, Ordering::SeqCst);
+                    if hold {
+                        unanswered.push(connection);
+                    }
+                }
+            }
+        });
+        (url, accepted)
+    }
+
+    /// A session that expired a minute ago, and is being deleted if `deleting`.
+    fn expired(name: &str, deleting: bool) -> watcher::Event<Session> {
+        watcher::Event::Apply(Session {
+            metadata: ObjectMeta {
+                name: Some(name.to_owned()),
+                namespace: Some("lemonade".to_owned()),
+                uid: Some(format!("uid-{name}")),
+                creation_timestamp: Some(Time(Timestamp::now())),
+                deletion_timestamp: deleting.then(|| Time(Timestamp::now())),
+                ..ObjectMeta::default()
+            },
+            spec: SessionSpec {
+                label: Vec::new(),
+                expires_at: Time(Timestamp::now() - SignedDuration::from_mins(1)),
+            },
+        })
+    }
+
+    /// Lets the timer run through `count` sweep ticks.
+    async fn sweep_ticks(count: usize) {
+        for _ in 0..count {
+            tokio::time::advance(super::SWEEP_INTERVAL).await;
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_sweep_runs_at_a_time() {
+        let (url, accepted) = api_server(true).await;
+        let (control, mut sessions) =
+            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        sessions.apply_watcher_event(&expired("key", false));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        tokio::spawn(deadlines(control));
+
+        sweep_ticks(6).await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sweep_skips_sessions_being_deleted_and_stops_at_its_first_failure() {
+        let (url, accepted) = api_server(false).await;
+        let (control, mut sessions) =
+            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        sessions.apply_watcher_event(&expired("held-by-a-finalizer", true));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        tokio::spawn(deadlines(control));
+        sweep_ticks(1).await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
+
+        sessions.apply_watcher_event(&expired("key-1", false));
+        sessions.apply_watcher_event(&expired("key-2", false));
+        sweep_ticks(1).await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn a_failed_call_is_told_without_its_message() {

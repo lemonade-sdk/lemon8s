@@ -105,6 +105,71 @@ async fn a_request_starts_once_and_completes_only_once_started() {
 }
 
 #[tokio::test]
+async fn a_request_belongs_to_the_session_object_it_was_opened_under() {
+    let mut world = World::new();
+    let request = world
+        .control
+        .open_request(&key_hash("key-b"), None)
+        .unwrap()
+        .request;
+
+    let mut again = session("key-b", &user("bob", &["finance"]), &[]);
+    again.meta_mut().uid = Some("session-key-b-again".to_owned());
+    put(&mut world.sessions, again);
+
+    assert_eq!(
+        denial(
+            world
+                .control
+                .dispatch(&key_hash("key-b"), request, &name(DEPLOYMENT))
+        ),
+        Denial::UnknownRequest,
+        "a session created again under the key, here public, doesn't inherit its requests"
+    );
+}
+
+#[tokio::test]
+async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
+    let mut world = World::new();
+    put(
+        &mut world.models,
+        model("other", "Other-GGUF", &["finance"]),
+    );
+    let mut serving_other = deployment("engine-other-model", NODE, &["finance"]);
+    serving_other.spec.model = "other".to_owned();
+    put(&mut world.deployments, serving_other);
+    put(
+        &mut world.endpoint_slices,
+        endpoint_slice("engine-other-model", NODE, true),
+    );
+
+    let named = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .unwrap()
+        .request;
+    assert_eq!(
+        denial(
+            world
+                .control
+                .dispatch(&key_hash("key-a"), named, &name("engine-other-model"))
+        ),
+        Denial::DeploymentServesOtherModel {
+            model: MODEL.to_owned()
+        }
+    );
+    let routed = world
+        .control
+        .open_request(&key_hash("key-a"), None)
+        .unwrap()
+        .request;
+    world
+        .control
+        .dispatch(&key_hash("key-a"), routed, &name("engine-other-model"))
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_narrowed_clearance_refuses_the_session_and_cuts_its_streams() {
     let mut world = World::new();
     let alice = user("alice", &["finance", "legal"]);
