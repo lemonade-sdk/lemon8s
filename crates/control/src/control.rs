@@ -19,9 +19,9 @@ use crate::crd::{Model, ModelDeployment, Session, User};
 use crate::watch::api_failure;
 use crate::wire::{KeyHash, Name};
 
-/// How long a watch may fail before control stops deciding from its cache. A connection that
-/// goes silent counts as failed within 30 s, so while the API server is unreachable a revocation
-/// takes effect within 90 s.
+/// How long a kind may fail before control stops deciding from its cache. An API server that
+/// stops answering fails each kind's round-trip within 15 s, so while it doesn't answer, a
+/// revocation takes effect within 80 s.
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 /// The longest a session lives unless the operator sets another maximum: 30 days.
 pub const DEFAULT_MAX_SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
@@ -117,6 +117,8 @@ struct Engine {
     label: Label,
     node: String,
     node_uid: Option<String>,
+    /// The Node as one read of the cache had it, which both `node_uid` and readiness come from.
+    node_seen: Option<Arc<Node>>,
 }
 
 /// Why control doesn't place work on a `ModelDeployment` at all.
@@ -179,17 +181,7 @@ impl Control {
         let kind = K::kind(&());
         let cuts = match event {
             Err(_) => {
-                let failed = {
-                    let mut failing = self.inner.failing.lock();
-                    let new = !failing.contains_key(kind.as_ref());
-                    failing
-                        .entry(kind.into_owned())
-                        .or_insert_with(Instant::now);
-                    new
-                };
-                if failed {
-                    self.inner.updates.send_modify(|count| *count += 1);
-                }
+                self.failed(&kind);
                 return;
             }
             // kube's watcher starts each list with `Init` before it reaches the API server, so
@@ -217,6 +209,20 @@ impl Control {
         self.inner.updates.send_modify(|count| *count += 1);
         if cuts {
             self.inner.cuts.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Records that `kind`'s watch, or a round-trip for it, failed. The first failure's time
+    /// stands until the watch shows it works again.
+    pub(crate) fn failed(&self, kind: &str) {
+        let new = {
+            let mut failing = self.inner.failing.lock();
+            let new = !failing.contains_key(kind);
+            failing.entry(kind.to_owned()).or_insert_with(Instant::now);
+            new
+        };
+        if new {
+            self.inner.updates.send_modify(|count| *count += 1);
         }
     }
 
@@ -327,6 +333,7 @@ impl Control {
                 served: model.spec.name.clone(),
             });
         }
+        let node_seen = self.get(&self.inner.stores.nodes, &spec.node);
         Ok(Engine {
             name: deployment.name_any(),
             uid: deployment.uid(),
@@ -334,16 +341,18 @@ impl Control {
             served: model.spec.name.clone(),
             label: Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for)),
             node: spec.node.clone(),
-            node_uid: self
-                .get(&self.inner.stores.nodes, &spec.node)
-                .and_then(|n| n.uid()),
+            node_uid: node_seen.as_ref().and_then(|n| n.uid()),
+            node_seen,
         })
     }
 
-    fn readiness(&self, deployment: &ModelDeployment) -> Result<(), Unready> {
+    fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<(), Unready> {
         let spec = &deployment.spec;
-        let node = self
-            .get(&self.inner.stores.nodes, &spec.node)
+        // A stream is cut when its node's UID changes, so a node needs one to take work.
+        let node = engine
+            .node_seen
+            .as_ref()
+            .filter(|_| engine.node_uid.is_some())
             .ok_or(Unready::NodeNotFound)?;
         let ready = node
             .status
@@ -391,7 +400,11 @@ impl Control {
             .deployments
             .state()
             .iter()
-            .filter_map(|d| Some((self.engine(d).ok()?, self.readiness(d))))
+            .filter_map(|d| {
+                let engine = self.engine(d).ok()?;
+                let readiness = self.readiness(d, &engine);
+                Some((engine, readiness))
+            })
             .collect();
         engines.sort_by(|a, b| a.0.name.cmp(&b.0.name));
         engines
@@ -428,7 +441,7 @@ impl Control {
             format!("serves only sessions labeled {}", engine.label)
         };
         let node = &deployment.spec.node;
-        let (status, reason, message) = match self.readiness(deployment) {
+        let (status, reason, message) = match self.readiness(deployment, &engine) {
             Ok(()) => (true, "EngineReady", String::new()),
             Err(Unready::NodeNotFound) => (false, "NodeNotFound", format!("no Node {node}")),
             Err(Unready::NodeNotReady) => {
@@ -479,6 +492,9 @@ impl Control {
         key: &KeyHash,
         model: Option<&Name>,
     ) -> Result<RequestOpened, ErrorReply> {
+        // Held from the first read of the caches to the audit line: a recheck after a change
+        // runs either before this, which then reads the change, or after, and sees the request.
+        let mut requests = self.inner.requests.lock();
         let holder = self.holder(key)?;
         let audit = Audit {
             model: model.map(Name::as_str),
@@ -493,28 +509,24 @@ impl Control {
                 return Err(refused);
             }
         };
-        let request = {
-            let mut requests = self.inner.requests.lock();
-            let request = requests.next;
-            requests.next += 1;
-            requests.open.insert(
-                request,
-                Request {
-                    session: holder.session.name_any(),
-                    session_uid: holder.session.uid(),
-                    user_uid: holder.user.uid(),
-                    model: model.map(|m| m.as_str().to_owned()),
-                    started: None,
-                },
-            );
-            // Before the lock goes, so no cut of the request is audited before its opening.
-            Audit {
-                request: Some(request),
-                ..audit
-            }
-            .write(Ok(()));
-            request
-        };
+        let request = requests.next;
+        requests.next += 1;
+        requests.open.insert(
+            request,
+            Request {
+                session: holder.session.name_any(),
+                session_uid: holder.session.uid(),
+                user_uid: holder.user.uid(),
+                model: model.map(|m| m.as_str().to_owned()),
+                started: None,
+            },
+        );
+        Audit {
+            request: Some(request),
+            ..audit
+        }
+        .write(Ok(()));
+        drop(requests);
         Ok(RequestOpened {
             request,
             session: holder.session.uid().unwrap_or_default(),
@@ -649,7 +661,7 @@ impl Control {
             .engine(&deployment)
             .map_err(|_| Denial::UnknownDeployment)?;
         policy::serves(&holder.label, &engine.label)?;
-        match self.readiness(&deployment) {
+        match self.readiness(&deployment, &engine) {
             Ok(()) => Ok(engine),
             Err(Unready::NodeNotFound | Unready::NodeNotReady | Unready::NodeCordoned) => {
                 Err(Denial::NodeNotReady { node: engine.node })
@@ -948,14 +960,87 @@ impl Audit<'_> {
 mod tests {
     use std::time::Duration;
 
+    use k8s_openapi::api::core::v1::Node;
+    use k8s_openapi::api::discovery::v1::EndpointSlice;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
     use k8s_openapi::jiff::{SignedDuration, Timestamp};
     use kube::runtime::{reflector, watcher};
-    use kube::{Api, Client, Config};
+    use kube::{Api, Client, Config, Resource};
     use tokio::time::Instant;
 
     use super::{Control, STALE_AFTER, Stores};
-    use crate::crd::{Session, SessionSpec, User};
+    use crate::crd::{Model, ModelDeployment, Session, SessionSpec, User, UserSpec};
+    use crate::wire::KeyHash;
+
+    #[tokio::test]
+    async fn no_request_is_recorded_for_a_session_a_recheck_has_already_passed() {
+        let (users, mut users_writer) = reflector::store();
+        let (sessions, mut sessions_writer) = reflector::store();
+        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models: reflector::store().0,
+                deployments: reflector::store().0,
+                nodes: reflector::store().0,
+                endpoint_slices: reflector::store().0,
+            },
+            Api::namespaced(client, "lemonade"),
+            "lemonade",
+            Duration::from_secs(3600),
+        );
+        control.observe::<User>(&Ok(watcher::Event::InitDone));
+        control.observe::<Session>(&Ok(watcher::Event::InitDone));
+        control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        let alice = User {
+            metadata: ObjectMeta {
+                name: Some("alice".to_owned()),
+                namespace: Some("lemonade".to_owned()),
+                uid: Some("uid-alice".to_owned()),
+                ..ObjectMeta::default()
+            },
+            spec: UserSpec {
+                clearance: Vec::new(),
+            },
+        };
+        let key = KeyHash([7; 32]);
+        let session = Session {
+            metadata: ObjectMeta {
+                name: Some(String::from(key)),
+                namespace: Some("lemonade".to_owned()),
+                uid: Some("uid-session".to_owned()),
+                creation_timestamp: Some(Time(Timestamp::now())),
+                owner_references: alice.owner_ref(&()).map(|owner| vec![owner]),
+                ..ObjectMeta::default()
+            },
+            spec: SessionSpec {
+                label: Vec::new(),
+                expires_at: Time(Timestamp::now() + SignedDuration::from_mins(30)),
+            },
+        };
+        users_writer.apply_watcher_event(&watcher::Event::Apply(alice));
+        sessions_writer.apply_watcher_event(&watcher::Event::Apply(session.clone()));
+        let usable = control.open_request(&key, None).unwrap().request;
+        control.fail_request(&key, usable).unwrap();
+
+        // As a recheck holds the requests, a request arrives and its session is deleted; the
+        // recheck has passed it by the time the request could be recorded.
+        let rechecking = control.inner.requests.lock();
+        let arriving = std::thread::spawn({
+            let control = control.clone();
+            move || control.open_request(&key, None)
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        sessions_writer.apply_watcher_event(&watcher::Event::Delete(session));
+        drop(rechecking);
+
+        assert!(arriving.join().unwrap().is_err());
+        assert!(control.inner.requests.lock().open.is_empty());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn control_wakes_for_the_next_expiry_and_for_a_watch_reaching_stale_after() {

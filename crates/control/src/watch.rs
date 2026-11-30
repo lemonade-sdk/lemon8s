@@ -14,7 +14,7 @@ use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
-use kube::api::{Patch, PatchParams};
+use kube::api::{ListParams, Patch, PatchParams};
 use kube::runtime::controller::{self, Action, Controller};
 use kube::runtime::reflector::{self, store::Writer};
 use kube::runtime::{WatchStreamExt, watcher};
@@ -22,6 +22,7 @@ use kube::{Api, Client, Config, Resource, ResourceExt};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -42,6 +43,11 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often control sweeps ended sessions besides at each deadline.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
+/// How often control makes a round-trip for each kind it watches, and how long it waits for one:
+/// together, the 15 s within which an API server that stopped answering counts as failing. A
+/// slow answer only restarts the watch, since a refusal waits for `STALE_AFTER` of failing.
+const PROBE_INTERVAL: Duration = Duration::from_secs(10);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A failed call to the API server, without its message, which can name a person: the object
 /// the call was about, or the user it ran as.
@@ -66,9 +72,10 @@ fn watch_failure(error: &watcher::Error) -> String {
 
 /// Keeps `writer`'s cache equal to the API server's view of `api`, without managed fields, and
 /// tells control of each event once it's in the cache. With a `trigger`, a change schedules a
-/// reconcile of every deployment. After a failure, which is logged, it backs off and starts a new
-/// watch, which lists everything again: kube's watcher recovers from some failures without an
-/// event, which would leave control unable to tell that its cache is current again.
+/// reconcile of every deployment. After a failure of the watch or of its `probe`, which is
+/// logged, it backs off and starts a new watch, which lists everything again: kube's watcher
+/// recovers from some failures without an event, which would leave control unable to tell that
+/// its cache is current again.
 async fn mirror<K>(
     api: Api<K>,
     config: watcher::Config,
@@ -78,12 +85,22 @@ async fn mirror<K>(
 ) where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
+    let (unanswered, mut probe_failed) = watch::channel(());
+    let mut probing = JoinSet::new();
+    probing.spawn(probe(api.clone(), control.clone(), unanswered));
     let mut backoff = watcher::DefaultBackoff::default();
     loop {
         let events = watcher(api.clone(), config.clone())
             .modify(|object| object.managed_fields_mut().clear());
         let mut events = pin!(events);
-        while let Some(event) = events.next().await {
+        // A new watch lists everything again, so only probes failing after it restart it.
+        probe_failed.mark_unchanged();
+        loop {
+            let event = tokio::select! {
+                event = events.next() => event,
+                _ = probe_failed.changed() => break,
+            };
+            let Some(event) = event else { break };
             if let Ok(event) = &event {
                 writer.apply_watcher_event(event);
             }
@@ -108,6 +125,38 @@ async fn mirror<K>(
         if let Some(wait) = backoff.next() {
             tokio::time::sleep(wait).await;
         }
+    }
+}
+
+/// Lists one object of `api`'s kind every `PROBE_INTERVAL`; when one isn't answered within
+/// `PROBE_TIMEOUT`, records `K` as failing and restarts its watch. kube's watcher retries a watch
+/// that stops answering without an error, so only a round-trip of control's own shows a stalled
+/// API server, while a quiet watch that works passes it.
+async fn probe<K>(api: Api<K>, control: Control, unanswered: watch::Sender<()>)
+where
+    K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
+{
+    let mut every = tokio::time::interval(PROBE_INTERVAL);
+    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let answered = tokio::time::timeout(
+            PROBE_TIMEOUT,
+            api.list_metadata(&ListParams::default().limit(1)),
+        )
+        .await;
+        let failure = match answered {
+            Ok(Ok(_)) => continue,
+            Ok(Err(error)) => api_failure(&error),
+            Err(_) => format!("no answer within {} s", PROBE_TIMEOUT.as_secs()),
+        };
+        tracing::event!(
+            tracing::Level::WARN,
+            { lemon8s.kind = %K::kind(&()), error.r#type = failure },
+            "the API server didn't answer"
+        );
+        control.failed(&K::kind(&()));
+        unanswered.send_modify(|()| ());
     }
 }
 

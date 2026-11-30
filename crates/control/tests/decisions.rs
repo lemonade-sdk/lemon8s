@@ -543,6 +543,36 @@ async fn a_node_deleted_or_joined_again_cuts_its_streams() {
 }
 
 #[tokio::test]
+async fn an_engine_takes_work_only_on_a_node_with_an_identity() {
+    let mut world = World::new();
+    let mut nameless = node(NODE, "unused", true, false);
+    nameless.meta_mut().uid = None;
+    put(&mut world.nodes, nameless);
+
+    let opened = world
+        .control
+        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .unwrap();
+    let candidates: Vec<&str> = opened
+        .candidates
+        .iter()
+        .map(|c| c.deployment.as_str())
+        .collect();
+    assert_eq!(candidates, [OTHER_DEPLOYMENT]);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
+        ),
+        Denial::NodeNotReady {
+            node: NODE.to_owned()
+        },
+        "a stream with no node UID to compare could outlive its node"
+    );
+}
+
+#[tokio::test]
 async fn a_deployment_or_model_created_again_cuts_its_streams() {
     let mut world = World::new();
     let on_deployment = started(&world, "key-a", DEPLOYMENT);

@@ -9,8 +9,6 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -31,15 +29,22 @@ use kube::runtime::wait::{await_condition, conditions};
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use policy::Denial;
 use serde_json::{Value, json};
-use tokio::io::copy_bidirectional;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// Room for the garbage collector of a fresh cluster to start and rediscover resources.
 const COLLECTOR_TIMEOUT: Duration = Duration::from_secs(90);
+/// As `STALE_AFTER`'s doc states: control behind an API server that stops answering refuses
+/// within this.
+const FAIL_CLOSED_WITHIN: Duration = Duration::from_secs(80);
+/// Once it answers again: kube's watch backoff, at most 30 s and up to twice that with its
+/// jitter, then a list.
+const RECOVER_WITHIN: Duration = Duration::from_secs(90);
 const RBAC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rbac.json");
 const ADMISSION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/admission.json");
 /// The namespace `rbac.json` and `admission.json` name, wherever an install's namespace goes.
@@ -415,6 +420,79 @@ impl Cluster {
     }
 }
 
+/// A TCP relay between control and the API server, which a test cuts or stalls.
+struct Relay {
+    /// A config for the API server through the relay.
+    config: Config,
+    mode: watch::Sender<u8>,
+    _running: JoinSet<()>,
+}
+
+impl Relay {
+    const FORWARDING: u8 = 0;
+    /// Drops every connection, and refuses new ones.
+    const CUT: u8 = 1;
+    /// Forwards nothing, in either direction, until it forwards again: an API server that
+    /// stops answering, then answers on the same connections.
+    const STALLED: u8 = 2;
+
+    async fn to(cluster: &Cluster) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = cluster.config.clone();
+        config.cluster_url = format!("https://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let upstream = cluster.config.cluster_url.authority().unwrap().to_string();
+        let (mode, _) = watch::channel(Self::FORWARDING);
+        let mut running = JoinSet::new();
+        running.spawn({
+            let mode = mode.clone();
+            async move {
+                let mut pumps = JoinSet::new();
+                loop {
+                    let (inbound, _) = listener.accept().await.unwrap();
+                    if *mode.borrow() == Self::CUT {
+                        continue;
+                    }
+                    let outbound = TcpStream::connect(&upstream).await.unwrap();
+                    let (from_client, to_client) = inbound.into_split();
+                    let (from_server, to_server) = outbound.into_split();
+                    pumps.spawn(Self::pump(from_client, to_server, mode.subscribe()));
+                    pumps.spawn(Self::pump(from_server, to_client, mode.subscribe()));
+                }
+            }
+        });
+        Self {
+            config,
+            mode,
+            _running: running,
+        }
+    }
+
+    /// Copies `from` to `to`, holding what arrives while stalled, until either closes or the
+    /// relay is cut.
+    async fn pump(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, mut mode: watch::Receiver<u8>) {
+        let mut buffer = vec![0; 16 * 1024];
+        loop {
+            let read = tokio::select! {
+                read = from.read(&mut buffer) => read,
+                _ = mode.wait_for(|m| *m == Self::CUT) => return,
+            };
+            let Ok(read @ 1..) = read else { return };
+            let Ok(now) = mode.wait_for(|m| *m != Self::STALLED).await.map(|m| *m) else {
+                return;
+            };
+            if now == Self::CUT || to.write_all(&buffer[..read]).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn set(&self, mode: u8) {
+        self.mode.send_replace(mode);
+    }
+}
+
 fn refusal(result: Result<impl std::fmt::Debug, kube::Error>) -> (u16, String) {
     match result {
         Err(kube::Error::Api(status)) => (status.code, status.message),
@@ -649,52 +727,59 @@ async fn sessions_live_in_kubernetes_and_go_with_their_user() {
 #[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
 async fn a_watch_cut_off_lists_everything_again_once_it_reconnects() {
     let cluster = Cluster::connect().await;
-    // A relay to the API server that drops every connection, and refuses new ones, while closed.
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut relayed = cluster.config.clone();
-    relayed.cluster_url = format!("https://{}", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    let upstream = cluster.config.cluster_url.authority().unwrap().to_string();
-    let open = Arc::new(AtomicBool::new(true));
-    let (cut, _) = broadcast::channel::<()>(1);
-    let mut relay = JoinSet::new();
-    relay.spawn({
-        let open = open.clone();
-        let cut = cut.clone();
-        async move {
-            let mut connections = JoinSet::new();
-            loop {
-                let (mut inbound, _) = listener.accept().await.unwrap();
-                if !open.load(Ordering::SeqCst) {
-                    continue;
-                }
-                let mut cut = cut.subscribe();
-                let upstream = upstream.clone();
-                connections.spawn(async move {
-                    let mut outbound = TcpStream::connect(upstream).await.unwrap();
-                    tokio::select! {
-                        _ = copy_bidirectional(&mut inbound, &mut outbound) => {}
-                        _ = cut.recv() => {}
-                    }
-                });
-            }
-        }
-    });
-    let (control, _running) = cluster.control(relayed).await;
+    let relay = Relay::to(&cluster).await;
+    let (control, _running) = cluster.control(relay.config.clone()).await;
     let mut changes = control.changes();
     changes.mark_unchanged();
 
-    open.store(false, Ordering::SeqCst);
-    cut.send(()).unwrap();
+    relay.set(Relay::CUT);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    open.store(true, Ordering::SeqCst);
+    relay.set(Relay::FORWARDING);
 
     // Nothing in the namespace changes, so only a watch's new list can signal.
     tokio::time::timeout(SYNC_TIMEOUT, changes.changed())
         .await
         .expect("no watch listed everything again after reconnecting")
         .unwrap();
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
+async fn a_stalled_api_server_fails_control_closed_in_time_and_a_quiet_one_never() {
+    let cluster = Cluster::connect().await;
+    let relay = Relay::to(&cluster).await;
+    let (quiet, _quiet_running) = cluster.control(cluster.config.clone()).await;
+    let (stalled, _stalled_running) = cluster.control(relay.config.clone()).await;
+
+    // Nothing in the namespace changes from here on.
+    relay.set(Relay::STALLED);
+    let since = Instant::now();
+    let mut closed_after = None;
+    while since.elapsed() < FAIL_CLOSED_WITHIN + Duration::from_secs(5) {
+        assert!(
+            quiet.users().is_some(),
+            "a quiet watch that works counted as failing after {:?}",
+            since.elapsed()
+        );
+        if closed_after.is_none() && stalled.users().is_none() {
+            closed_after = Some(since.elapsed());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let closed_after =
+        closed_after.expect("control behind a stalled API server never failed closed");
+    assert!(closed_after <= FAIL_CLOSED_WITHIN, "{closed_after:?}");
+
+    relay.set(Relay::FORWARDING);
+    let answering = Instant::now();
+    while stalled.users().is_none() {
+        assert!(
+            answering.elapsed() < RECOVER_WITHIN,
+            "control never trusted the API server again"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     cluster.delete_namespace().await;
 }
 
