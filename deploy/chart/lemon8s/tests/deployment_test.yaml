@@ -248,3 +248,22 @@ tests:
               operator: Exists
       - exists:
           path: spec.template.spec.affinity.nodeAffinity
+
+  - it: pins Lemonade to its Node by name, within each of the affinity's own terms
+    template: deployment.yaml
+    set:
+      node: node-a
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value:
+            - matchExpressions:
+                - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+              matchFields:
+                - {key: metadata.name, operator: In, values: [node-a]}
