@@ -27,12 +27,12 @@ Every pull request runs [the checks](workflows/check.yml): spelling, Markdown, a
 
 Every week, and whenever `main`'s values.yaml changes, [a scan](workflows/scan.yml) checks the chart's Lemonade image with Trivy and lists its HIGH and CRITICAL vulnerabilities that have a fix on the repository's **Security** tab. The scan doesn't run on pull requests, because a fork's read-only token can't upload its results.
 
-In K3s, the end-to-end tests run after an upgrade: the job installs the base branch's chart, downloads a model, and upgrades to the pull request's chart with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) command for running on the CPU only. After the tests, it rolls back, upgrades again, uninstalls, and installs again, checking that the model stays on its volume throughout and the keys stay the same until the uninstall. So a chart change must keep what an install of `main`'s chart relies on: the values `main` accepts, the selector labels, the PersistentVolumeClaim's name, and the Secret's name and keys. A change that has to break one of these starts with an issue. To try an upgrade yourself, in a test cluster with the namespace from the README's step 2:
+In K3s, the end-to-end tests run after an upgrade: the job installs the base branch's chart, downloads a model, and upgrades to the pull request's chart with the [playbook's](../docs/playbooks/lemonade-on-kubernetes.md#change-a-setting) command for running on the CPU only. After the tests, it rolls back, upgrades again, uninstalls, and installs again, checking that the model stays on its volume throughout and the keys stay the same until the uninstall. So a chart change must keep what an install of `main`'s chart relies on: the values `main` accepts, the selector labels, the PersistentVolumeClaim's name, and the Secret's name and keys. A change that has to break one of these starts with an issue. To try an upgrade yourself, in a test cluster with the namespace from the README's step 2, pinning the context as CI does:
 
 ```bash
 base=$(mktemp -d)
 git archive origin/main deploy/chart/lemon8s | tar -x -C "$base"
-helm install lemonade "$base/deploy/chart/lemon8s" --namespace lemonade --set devices=null --set backend=cpu
+helm install lemonade "$base/deploy/chart/lemon8s" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set "devices.amd\.com/gpu=0" --set backend=cpu
 ```
