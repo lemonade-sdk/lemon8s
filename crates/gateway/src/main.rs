@@ -1,0 +1,187 @@
+//! lemon8s's gateway: HTTPS on one port, a key per person checked by control in this process,
+//! and each request sent only to the engine that serves exactly its session's label.
+
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::dbg_macro,
+        clippy::indexing_slicing
+    )
+)]
+
+mod fields;
+mod label;
+mod refusal;
+mod server;
+mod tls;
+
+use std::future::Future;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use control::Control;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Semaphore;
+use tokio_rustls::TlsAcceptor;
+use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+
+use crate::server::Gateway;
+
+const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
+const CERTIFICATE: &str = "/etc/lemon8s/tls/tls.crt";
+const KEY: &str = "/etc/lemon8s/tls/tls.key";
+/// Lemonade's port, which the chart's engine Service exposes.
+const LEMONADE_PORT: u16 = 13305;
+const MAX_CONNECTIONS: usize = 512;
+/// Bytes of request bodies held at once, well under the gateway's memory limit, since a parsed
+/// body takes a few times its size.
+const BODY_BUDGET: u32 = 128 << 20;
+/// Lemonade sends `: ping` every second while a stream is open, prefill included, so a minute of
+/// silence means it's gone.
+const IDLE_TIMEOUT_SECONDS: u64 = 60;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long answers in flight get to finish after Kubernetes asks the gateway to stop.
+const DRAIN: Duration = Duration::from_secs(25);
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+fn main() -> ExitCode {
+    // Lossless: a stalled log pipe makes writers wait once the buffer is full, but drops no audit
+    // line; until then, workers never block on it while control holds its lock.
+    let (writer, flush) = NonBlockingBuilder::default()
+        .lossy(false)
+        .finish(std::io::stdout());
+    tracing_subscriber::fmt()
+        .json()
+        .with_current_span(false)
+        .with_writer(writer)
+        .init();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(%error, "the gateway couldn't start");
+            return ExitCode::FAILURE;
+        }
+    };
+    run_to_end(runtime, flush, async {
+        match run().await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                tracing::error!(%error, "the gateway stopped");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}
+
+/// Runs `work`, then stops `runtime` before `flush`: requests still open in its tasks write their
+/// end to the log as those tasks drop.
+fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Output = T>) -> T {
+    let ended = runtime.block_on(work);
+    drop(runtime);
+    drop(flush);
+    ended
+}
+
+async fn run() -> Result<(), String> {
+    let lemonade_key =
+        std::env::var("LEMONADE_API_KEY").map_err(|_| "LEMONADE_API_KEY is unset".to_owned())?;
+    let max_days: u64 = std::env::var("LEMON8S_MAX_SESSION_DAYS")
+        .map_err(|_| "LEMON8S_MAX_SESSION_DAYS is unset".to_owned())?
+        .parse()
+        .map_err(|e| format!("LEMON8S_MAX_SESSION_DAYS: {e}"))?;
+    let idle_seconds: u64 = match std::env::var("LEMON8S_IDLE_TIMEOUT_SECONDS") {
+        Ok(text) => text
+            .parse()
+            .map_err(|e| format!("LEMON8S_IDLE_TIMEOUT_SECONDS: {e}"))?,
+        Err(_) => IDLE_TIMEOUT_SECONDS,
+    };
+    let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
+    let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
+    let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
+    let namespace = kube_config.default_namespace.clone();
+    let (control, mut control_tasks) = Control::start(
+        kube_config,
+        &namespace,
+        Duration::from_secs(max_days.saturating_mul(86_400)),
+    )
+    .map_err(|e| e.to_string())?;
+    let gateway = Arc::new(Gateway::new(
+        control,
+        lemonade_key,
+        Box::new(move |service| format!("http://{service}.{namespace}.svc:{LEMONADE_PORT}")),
+        BODY_BUDGET,
+        Duration::from_secs(idle_seconds),
+    ));
+    tokio::spawn(certificate.watch());
+    let listener = TcpListener::bind(LISTEN)
+        .await
+        .map_err(|e| format!("{LISTEN}: {e}"))?;
+    tracing::info!(listen = %LISTEN, "serving");
+    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    let graceful = GracefulShutdown::new();
+    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let accepted = async {
+            let permit = connections.clone().acquire_owned().await;
+            (permit, listener.accept().await)
+        };
+        tokio::select! {
+            (permit, accepted) = accepted => {
+                let (Ok(permit), Ok((stream, _))) = (permit, accepted) else {
+                    tokio::time::sleep(ACCEPT_RETRY).await;
+                    continue;
+                };
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(%error, "kept Nagle's algorithm on a connection");
+                }
+                let acceptor = acceptor.clone();
+                let gateway = gateway.clone();
+                let watcher = graceful.watcher();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
+                        return;
+                    };
+                    let service = service_fn(move |request| gateway.clone().handle(request));
+                    let connection = http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(HEADER_TIMEOUT)
+                        .serve_connection(TokioIo::new(tls), service);
+                    if let Err(error) = watcher.watch(connection).await {
+                        tracing::debug!(%error, "a connection ended with an error");
+                    }
+                });
+            }
+            ended = control_tasks.join_next() => {
+                return Err(format!("a watch of control's stopped ({ended:?}), so the gateway exits to be restarted"));
+            }
+            _ = terminate.recv() => break,
+        }
+    }
+    drop(listener);
+    if tokio::time::timeout(DRAIN, graceful.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!("stopped with answers still streaming");
+    }
+    Ok(())
+}
