@@ -51,7 +51,7 @@ Install or upgrade with the backend you mean to test, such as `--set backend=vul
 
 Dependabot updates the actions, the test requirements, and Lemonade's image in [values.yaml](../deploy/chart/lemon8s/values.yaml), its tag and digest together. The other pins, such as the zizmor and Trivy images in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml), Helm in [release.yml](workflows/release.yml), and the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), and the README, are updated by hand, along with the checksum or digest beside each. Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
-Admins release from the browser, as [RELEASING.md](RELEASING.md) describes, and every pull request checks that the README installs the version in Chart.yaml.
+Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Once the chart's version is an alpha, every pull request checks that the README installs that version.
 
 ## AI tools
 
