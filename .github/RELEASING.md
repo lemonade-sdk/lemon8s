@@ -1,26 +1,5 @@
 # Releasing lemon8s
 
-Every release is an alpha, and an admin makes it from GitHub, in three steps. Do the one-time setup before publishing the first one.
-
-## One-time setup
-
-In the repository's settings, as an admin:
-
-1. **Actions → General:** tick **Require actions to be pinned to a full-length commit SHA**.
-2. **Environments → New environment**, named `release`: add admins as **Required reviewers**, untick **Allow administrators to bypass configured protection rules**, and under **Deployment branches and tags**, allow only the tag rule `v*`.
-3. **General → Releases:** enable release immutability.
-4. **Rules → Rulesets → New tag ruleset**, targeting `v*` and **Active**: restrict creations, updates, and deletions, and let **Repository admin** bypass it **Always**.
-
-Then, under **Issues → Labels**, add `breaking` and `fix`.
-
-After publishing the first release, make the package public: in the organization's **Packages**, open **charts/lemon8s**, then **Package settings → Change visibility → Public**, which can't be undone. Check that `helm pull oci://ghcr.io/lemonade-sdk/charts/lemon8s --version 0.1.0-alpha` works on a computer that isn't logged in to ghcr.io.
-
-## The first release
-
-When you're ready, open a pull request from the `first-release` branch. It sets the chart's version to `0.1.0-alpha` and switches the README, the playbook, and SECURITY.md to the released chart, and removes this section. Then follow steps 2 and 3.
-
-## Release
-
 ### 1. Prepare
 
 Open [Chart.yaml](../deploy/chart/lemon8s/Chart.yaml) in GitHub's editor, set `version` to the next alpha, such as `0.1.1-alpha` for fixes or `0.2.0-alpha` for a breaking change, and commit it to a new branch, which starts a pull request. On that branch, set the `--version` in the README's `helm install` command, in Try it's step 2, to the same version.
