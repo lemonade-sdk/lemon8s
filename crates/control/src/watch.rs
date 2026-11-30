@@ -1,106 +1,48 @@
+//! Control's watches: one kube reflector per kind, which `Control` decides from; a kube
+//! `Controller` that writes each `ModelDeployment`'s verdict into its status; and a timer for
+//! what no watch reports, sessions expiring and watches failing too long.
+
 use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::hash::Hash;
+use std::pin::pin;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use crate::Rejected;
-use futures::StreamExt;
+use futures::channel::mpsc;
+use futures::{StreamExt, future};
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{Patch, PatchParams};
-use kube::core::object::HasStatus;
-use kube::runtime::reflector::{self, Store, store::Writer};
-use kube::runtime::watcher;
-use kube::{Api, Client, Resource, ResourceExt};
+use kube::runtime::controller::{self, Action, Controller};
+use kube::runtime::reflector::{self, store::Writer};
+use kube::runtime::{WatchStreamExt, watcher};
+use kube::{Api, Client, Config, Resource, ResourceExt};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
-use crate::crd::{Model, ModelDeployment, ResourceStatus, User};
-use crate::desired::{Desired, Reconciled};
-use crate::handle::{Control, Running};
+use crate::control::{CONDITION_TYPES, Control, Stores};
+use crate::crd::{Model, ModelDeployment, Session, User};
 
 const FIELD_MANAGER: &str = "lemon8s-control";
-
-/// A watch that is failing: since when, in seconds since the Unix epoch, and whether its kind
-/// had synced before, in which case its cache holds the API server's view as of `since`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Failing {
-    pub(crate) since: u64,
-    pub(crate) synced: bool,
-}
-
-/// Each watched kind, `Some` while its watch fails. The mirrors write it and status reads it
-/// without the state lock, so a failure shows even before the first reconcile.
-pub(crate) type Watches = Arc<Mutex<BTreeMap<String, Option<Failing>>>>;
-
-/// Keeps `writer`'s cache equal to the API server's view of `api`, signals every change, and
-/// keeps its kind's entry in `watches` current. kube's watcher resumes a failed watch without a
-/// sign once it succeeds, so each failure ends the watch, and after a backoff a new one starts
-/// from a list, which shows the recovery even for a kind in which nothing changes. The backoff
-/// starts over only after two minutes without a failure, so a list that succeeds before each
-/// failed watch can't make it relist at the first step forever. 410 Gone (an expired resource
-/// version) isn't a failure: kube's watcher lists again at once.
-async fn mirror<K>(
-    api: Api<K>,
-    config: watcher::Config,
-    mut writer: Writer<K>,
-    changed: Arc<Notify>,
-    watches: Watches,
-) where
-    K: Resource + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
-    K::DynamicType: Default + Eq + Hash + Clone,
-{
-    let kind = K::kind(&K::DynamicType::default()).into_owned();
-    watches.lock().insert(kind.clone(), None);
-    let mut synced = false;
-    let mut backoff = Control::watch_backoff();
-    loop {
-        let mut events = Box::pin(watcher(api.clone(), config.clone()));
-        let failure = loop {
-            match events.next().await {
-                Some(Ok(event)) => {
-                    writer.apply_watcher_event(&event);
-                    if !matches!(event, watcher::Event::Init | watcher::Event::InitApply(_)) {
-                        synced = true;
-                        watches.lock().insert(kind.clone(), None);
-                    }
-                    changed.notify_one();
-                }
-                Some(Err(watcher::Error::WatchError(e))) if e.code == 410 => {}
-                Some(Err(
-                    watcher::Error::InitialListFailed(e)
-                    | watcher::Error::WatchStartFailed(e)
-                    | watcher::Error::WatchFailed(e),
-                )) => break api_failure(&e),
-                Some(Err(watcher::Error::WatchError(e))) => {
-                    break format!("{} {}", e.code, e.reason);
-                }
-                Some(Err(e)) => break e.to_string(),
-                None => break "the watch ended".to_owned(),
-            }
-        };
-        eprintln!("control: watching {kind}: {failure}");
-        let since = u64::try_from(Timestamp::now().as_second()).unwrap_or_default();
-        watches
-            .lock()
-            .entry(kind.clone())
-            .or_default()
-            .get_or_insert(Failing { since, synced });
-        if let Some(delay) = backoff.next() {
-            tokio::time::sleep(delay).await;
-        }
-    }
-}
+/// The `EndpointSlices` the `EndpointSlice` controller keeps for engine Services.
+const ENGINE_SLICES: &str = "app.kubernetes.io/name=engine,endpointslice.kubernetes.io/managed-by=endpointslice-controller.k8s.io";
+/// The first retry of a failed status write; each further failure doubles it, up to `MAX_RETRY`.
+const FIRST_RETRY: Duration = Duration::from_secs(5);
+const MAX_RETRY: Duration = Duration::from_secs(300);
+/// The server-side timeout of each watch call: kube's watcher takes a connection that stays
+/// silent 5 s past it for dead.
+const WATCH_TIMEOUT_SECS: u32 = 20;
+/// How long any call waits for the API server to answer: past a healthy watch's silences, so it
+/// catches only a dead connection, such as one under a list.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A failed call to the API server, without its message, which can name a person: the object
 /// the call was about, or the user it ran as.
-fn api_failure(error: &kube::Error) -> String {
+pub(crate) fn api_failure(error: &kube::Error) -> String {
     match error {
         kube::Error::Api(status) => format!("{} {}", status.code, status.reason),
         kube::Error::SerdeError(e) => format!("a response didn't parse ({:?})", e.classify()),
@@ -108,289 +50,318 @@ fn api_failure(error: &kube::Error) -> String {
     }
 }
 
-/// One condition as control means it; `last_transition_time` is filled in when written.
-struct Wanted {
-    kind: &'static str,
-    status: bool,
-    reason: String,
-    message: String,
+/// A failed watch, told as `api_failure` tells a failed call.
+fn watch_failure(error: &watcher::Error) -> String {
+    match error {
+        watcher::Error::InitialListFailed(e)
+        | watcher::Error::WatchStartFailed(e)
+        | watcher::Error::WatchFailed(e) => api_failure(e),
+        watcher::Error::WatchError(e) => format!("{} {}", e.code, e.reason),
+        other @ watcher::Error::NoResourceVersion => other.to_string(),
+    }
 }
 
-/// Writes `wanted` into the object's status conditions with a server-side apply, unless they
-/// already say exactly that (so writing a status doesn't wake the watch into another write).
-async fn write_conditions<K>(api: &Api<K>, object: &K, wanted: Vec<Wanted>) -> Result<(), String>
-where
-    K: Resource<DynamicType = ()>
-        + HasStatus<Status = ResourceStatus>
-        + Clone
-        + DeserializeOwned
-        + Debug,
+/// Keeps `writer`'s cache equal to the API server's view of `api`, without managed fields, and
+/// tells control of each event once it's in the cache. With a `trigger`, a change schedules a
+/// reconcile of every deployment. After a failure, which is logged, it backs off and starts a new
+/// watch, which lists everything again: kube's watcher recovers from some failures without an
+/// event, which would leave control unable to tell that its cache is current again.
+async fn mirror<K>(
+    api: Api<K>,
+    config: watcher::Config,
+    mut writer: Writer<K>,
+    control: Control,
+    mut trigger: Option<mpsc::Sender<()>>,
+) where
+    K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
-    let held = object.status().map_or_default(|s| s.conditions.as_slice());
-    let generation = object.meta().generation;
-    let conditions: Vec<Condition> = wanted
-        .into_iter()
-        .map(|w| {
-            let status = if w.status { "True" } else { "False" }.to_owned();
-            let previous = held.iter().find(|c| c.type_ == w.kind);
-            Condition {
-                last_transition_time: previous.filter(|c| c.status == status).map_or_else(
-                    || Time(Timestamp::now()),
-                    |c| c.last_transition_time.clone(),
-                ),
-                message: w.message,
-                observed_generation: generation,
-                reason: w.reason,
-                status,
-                type_: w.kind.to_owned(),
+    let mut backoff = watcher::DefaultBackoff::default();
+    loop {
+        let events = watcher(api.clone(), config.clone())
+            .modify(|object| object.managed_fields_mut().clear());
+        let mut events = pin!(events);
+        while let Some(event) = events.next().await {
+            if let Ok(event) = &event {
+                writer.apply_watcher_event(event);
             }
-        })
-        .collect();
-    if conditions.as_slice() == held {
-        return Ok(());
-    }
-    let patch = json!({
-        "apiVersion": K::api_version(&()),
-        "kind": K::kind(&()),
-        "status": {"conditions": conditions},
-    });
-    api.patch_status(
-        &object.name_any(),
-        &PatchParams::apply(FIELD_MANAGER).force(),
-        &Patch::Apply(patch),
-    )
-    .await
-    .map(drop)
-    .map_err(|e| api_failure(&e))
-}
-
-/// The `Accepted` condition for an object of `kind` named `name`.
-fn accepted(reconciled: &Reconciled, kind: &str, name: &str, applied: &str) -> Wanted {
-    let rejection = reconciled
-        .rejected
-        .iter()
-        .find(|r: &&Rejected| r.kind.as_str() == kind && r.name.as_str() == name);
-    let Some(rejection) = rejection else {
-        return Wanted {
-            kind: "Accepted",
-            status: true,
-            reason: applied.to_owned(),
-            message: String::new(),
-        };
-    };
-    Wanted {
-        kind: "Accepted",
-        status: false,
-        reason: rejection.reason.as_str().to_owned(),
-        message: rejection.reason.message().to_owned(),
-    }
-}
-
-/// Every object's verdict into its status subresource, so `kubectl get -o yaml` shows it. Failures
-/// are logged by kind and count, since a `User`'s name is a person's.
-async fn write_statuses(
-    client: &Client,
-    namespace: &str,
-    desired: &Desired,
-    reconciled: &Reconciled,
-) {
-    let mut failed: BTreeMap<(&str, String), usize> = BTreeMap::new();
-    let users = Api::<User>::namespaced(client.clone(), namespace);
-    for user in &desired.users {
-        let wanted = vec![accepted(reconciled, "User", &user.name_any(), "Applied")];
-        if let Err(why) = write_conditions(&users, user, wanted).await {
-            *failed.entry(("User", why)).or_default() += 1;
+            control.observe(&event);
+            match &event {
+                Ok(_) => {
+                    if let Some(trigger) = &mut trigger {
+                        // A full channel already holds a pending reconcile of every deployment.
+                        let _ = trigger.try_send(());
+                    }
+                }
+                Err(error) => {
+                    tracing::event!(
+                        tracing::Level::WARN,
+                        { lemon8s.kind = %K::kind(&()), error.r#type = watch_failure(error) },
+                        "a watch failed"
+                    );
+                    break;
+                }
+            }
+        }
+        if let Some(wait) = backoff.next() {
+            tokio::time::sleep(wait).await;
         }
     }
-    let models = Api::<Model>::namespaced(client.clone(), namespace);
-    for model in &desired.models {
-        let wanted = vec![accepted(reconciled, "Model", &model.name_any(), "Applied")];
-        if let Err(why) = write_conditions(&models, model, wanted).await {
-            *failed.entry(("Model", why)).or_default() += 1;
-        }
-    }
-    let deployments = Api::<ModelDeployment>::namespaced(client.clone(), namespace);
-    for deployment in &desired.deployments {
-        let name = deployment.name_any();
-        let ready = match reconciled.engine_ready.get(&name) {
-            Some(true) => ("EngineReady", true),
-            Some(false) => ("EngineNotReady", false),
-            None => ("NotAdmitted", false),
-        };
-        let wanted = vec![
-            accepted(reconciled, "ModelDeployment", &name, "Applied"),
-            Wanted {
-                kind: "Ready",
-                status: ready.1,
-                reason: ready.0.to_owned(),
-                message: String::new(),
-            },
-        ];
-        if let Err(why) = write_conditions(&deployments, deployment, wanted).await {
-            *failed.entry(("ModelDeployment", why)).or_default() += 1;
-        }
-    }
-    for ((kind, why), count) in failed {
-        eprintln!("control: writing the status of {count} {kind} objects failed: {why}");
-    }
 }
 
-/// The caches of every watched kind, filled by `mirror`.
-struct Caches {
-    users: Store<User>,
-    deployments: Store<ModelDeployment>,
-    models: Store<Model>,
-    nodes: Store<Node>,
-    endpoint_slices: Store<EndpointSlice>,
-}
-
-impl Caches {
-    async fn wait_until_ready(&self) -> bool {
-        self.users.wait_until_ready().await.is_ok()
-            && self.deployments.wait_until_ready().await.is_ok()
-            && self.models.wait_until_ready().await.is_ok()
-            && self.nodes.wait_until_ready().await.is_ok()
-            && self.endpoint_slices.wait_until_ready().await.is_ok()
-    }
-
-    fn desired(&self) -> Desired {
-        Desired {
-            users: self.users.state().iter().map(|o| User::clone(o)).collect(),
-            deployments: self
-                .deployments
-                .state()
-                .iter()
-                .map(|o| ModelDeployment::clone(o))
-                .collect(),
-            models: self
-                .models
-                .state()
-                .iter()
-                .map(|o| Model::clone(o))
-                .collect(),
-            nodes: self.nodes.state().iter().map(|o| Node::clone(o)).collect(),
-            endpoint_slices: self
-                .endpoint_slices
-                .state()
-                .iter()
-                .map(|o| EndpointSlice::clone(o))
-                .collect(),
+/// Wakes control at each deadline no watch reports, once its caches have synced. Each sweep runs
+/// in a task of its own, so cuts go on while the API server is unreachable.
+async fn deadlines(control: Control) {
+    control.synced().await;
+    let mut sweeps = JoinSet::new();
+    let swept = control.clone();
+    sweeps.spawn(async move { swept.sweep().await });
+    let mut updates = control.updates();
+    loop {
+        let next = control.next_deadline();
+        tokio::select! {
+            () = async {
+                match next {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => future::pending().await,
+                }
+            } => {
+                control.deadline_reached();
+                while sweeps.try_join_next().is_some() {}
+                let swept = control.clone();
+                sweeps.spawn(async move { swept.sweep().await });
+            }
+            sent = updates.changed() => if sent.is_err() { return },
         }
     }
 }
 
 impl Control {
-    /// The waits `watch` takes between a failed watch and the next.
-    pub fn watch_backoff() -> impl Iterator<Item = Duration> {
-        watcher::DefaultBackoff::default()
-    }
-
-    /// Watches the operator's custom resources and the engine `EndpointSlices` in `namespace`, and
-    /// the cluster's Nodes; reconciles the policy to them
-    /// after every change and writes each object's verdict into its status. Status is written by
-    /// a task of its own, from the latest verdicts, so a reconcile never waits on the API server's
-    /// writes. Nothing is applied until every cache holds a complete list, since a missing object
-    /// reads as deleted (and a deleted User as revoked). A watch that fails starts over in its own
-    /// task, which never ends; if one watch or the status writer stops all the same (a panic), the
-    /// whole task ends, for `Running::ended` to report.
-    pub fn watch(&self, client: Client, namespace: &str) -> Running {
-        let (users, users_writer) = reflector::store::<User>();
-        let (deployments, deployments_writer) = reflector::store::<ModelDeployment>();
-        let (models, models_writer) = reflector::store::<Model>();
-        let (nodes, nodes_writer) = reflector::store::<Node>();
-        let (endpoint_slices, endpoint_slices_writer) = reflector::store::<EndpointSlice>();
-        let caches = Caches {
-            users,
-            deployments,
-            models,
-            nodes,
-            endpoint_slices,
-        };
-        let changed = Arc::new(Notify::new());
-        let namespace = namespace.to_owned();
-        let control = self.clone();
-        let task = tokio::spawn(async move {
-            let mut mirrors = JoinSet::new();
-            mirrors.spawn(mirror(
-                Api::<User>::namespaced(client.clone(), &namespace),
-                watcher::Config::default(),
-                users_writer,
-                changed.clone(),
-                control.watches.clone(),
-            ));
-            mirrors.spawn(mirror(
-                Api::<ModelDeployment>::namespaced(client.clone(), &namespace),
-                watcher::Config::default(),
-                deployments_writer,
-                changed.clone(),
-                control.watches.clone(),
-            ));
-            mirrors.spawn(mirror(
-                Api::<Model>::namespaced(client.clone(), &namespace),
-                watcher::Config::default(),
-                models_writer,
-                changed.clone(),
-                control.watches.clone(),
-            ));
-            mirrors.spawn(mirror(
-                Api::<Node>::all(client.clone()),
-                watcher::Config::default(),
-                nodes_writer,
-                changed.clone(),
-                control.watches.clone(),
-            ));
-            mirrors.spawn(mirror(
-                Api::<EndpointSlice>::namespaced(client.clone(), &namespace),
-                watcher::Config::default().labels(
-                    "app.kubernetes.io/name=engine,endpointslice.kubernetes.io/managed-by=endpointslice-controller.k8s.io",
-                ),
-                endpoint_slices_writer,
-                changed.clone(),
-                control.watches.clone(),
-            ));
-            if !caches.wait_until_ready().await {
-                return;
-            }
-            let (verdicts, mut latest) = watch::channel(None::<(Arc<Desired>, Reconciled)>);
-            mirrors.spawn(async move {
-                while latest.changed().await.is_ok() {
-                    let verdict = latest.borrow_and_update().clone();
-                    if let Some((desired, reconciled)) = verdict {
-                        write_statuses(&client, &namespace, &desired, &reconciled).await;
-                    }
-                }
-            });
-            loop {
-                let desired = Arc::new(caches.desired());
-                let reconciling = control.clone();
-                let snapshot = desired.clone();
-                let reconciled = tokio::task::spawn_blocking(move || {
-                    reconciling.reconcile(&snapshot, SystemTime::now())
-                });
-                match reconciled.await {
-                    Ok(Ok(reconciled)) => {
-                        verdicts.send_replace(Some((desired, reconciled)));
-                    }
-                    Ok(Err(error)) => eprintln!("control: reconcile refused: {:?}", error.code),
-                    Err(e) if e.is_panic() => {
-                        eprintln!(
-                            "control: reconcile panicked, refusing every call until a restart"
-                        );
-                        control.poison();
-                    }
-                    Err(_) => eprintln!("control: reconcile was cancelled"),
-                }
-                tokio::select! {
-                    () = changed.notified() => {}
-                    stopped = mirrors.join_next() => {
-                        let panicked = matches!(stopped, Some(Err(e)) if e.is_panic());
-                        let how = if panicked { "panicked" } else { "stopped" };
-                        eprintln!("control: a watch or the status writer {how}");
-                        return;
-                    }
-                }
-            }
+    /// Watches `namespace`, and the cluster's Nodes, through a client made from `config` with
+    /// its read timeout set; keeps each `ModelDeployment`'s status current; and deletes sessions
+    /// as they expire, none living past `max_session_lifetime`. Run one per namespace, since each
+    /// writes the statuses. No task in the returned set ends while it runs: if one does, by
+    /// panicking, exit so that the process restarts, since a stopped watch would leave changes in
+    /// Kubernetes, deleted users among them, unapplied.
+    pub fn start(
+        mut config: Config,
+        namespace: &str,
+        max_session_lifetime: Duration,
+    ) -> Result<(Self, JoinSet<()>), kube::Error> {
+        config.read_timeout = Some(READ_TIMEOUT);
+        config.reset_reader_on_write = true;
+        let client = Client::try_from(config)?;
+        let (users, users_writer) = reflector::store();
+        let (sessions, sessions_writer) = reflector::store();
+        let (models, models_writer) = reflector::store();
+        let (deployments, deployments_writer) = reflector::store();
+        let (nodes, nodes_writer) = reflector::store();
+        let (endpoint_slices, endpoint_slices_writer) = reflector::store();
+        let control = Control::new(
+            Stores {
+                users,
+                sessions,
+                models,
+                deployments,
+                nodes,
+                endpoint_slices,
+            },
+            Api::namespaced(client.clone(), namespace),
+            namespace,
+            max_session_lifetime,
+        );
+        let all = || watcher::Config::default().timeout(WATCH_TIMEOUT_SECS);
+        let api = Api::<ModelDeployment>::namespaced(client.clone(), namespace);
+        // A deployment's status follows its Model, its Node, and its engine's EndpointSlices.
+        let (trigger, triggered) = mpsc::channel(1);
+        let mut tasks = JoinSet::new();
+        tasks.spawn(mirror(
+            Api::<User>::namespaced(client.clone(), namespace),
+            all(),
+            users_writer,
+            control.clone(),
+            None,
+        ));
+        tasks.spawn(mirror(
+            Api::<Session>::namespaced(client.clone(), namespace),
+            all(),
+            sessions_writer,
+            control.clone(),
+            None,
+        ));
+        tasks.spawn(mirror(
+            Api::<Model>::namespaced(client.clone(), namespace),
+            all(),
+            models_writer,
+            control.clone(),
+            Some(trigger.clone()),
+        ));
+        tasks.spawn(mirror(
+            Api::<Node>::all(client.clone()),
+            all(),
+            nodes_writer,
+            control.clone(),
+            Some(trigger.clone()),
+        ));
+        tasks.spawn(mirror(
+            Api::<EndpointSlice>::namespaced(client, namespace),
+            all().labels(ENGINE_SLICES),
+            endpoint_slices_writer,
+            control.clone(),
+            Some(trigger),
+        ));
+        tasks.spawn(mirror(
+            api.clone(),
+            all(),
+            deployments_writer,
+            control.clone(),
+            None,
+        ));
+        tasks.spawn(deadlines(control.clone()));
+        let context = Arc::new(Context {
+            control: control.clone(),
+            deployments: api.clone(),
+            failures: Mutex::default(),
         });
-        Running { task }
+        tasks.spawn(async move {
+            // Until every cache has listed, a deployment's Model or Node reads as missing.
+            context.control.synced().await;
+            // Its own watch and cache: reconcile reads only its copy of the deployment and
+            // control's caches of the rest, so the two caches of ModelDeployments never need to
+            // agree.
+            Controller::new(api, all())
+                .reconcile_all_on(triggered)
+                .run(reconcile, error_policy, context)
+                .for_each(|result| {
+                    match result {
+                        Err(controller::Error::QueueError(error)) => tracing::event!(
+                            tracing::Level::WARN,
+                            { lemon8s.kind = "ModelDeployment", error.r#type = watch_failure(&error) },
+                            "a watch failed"
+                        ),
+                        Err(controller::Error::RunnerError(error)) => tracing::event!(
+                            tracing::Level::WARN,
+                            { error.r#type = %error },
+                            "writing ModelDeployments' status stopped"
+                        ),
+                        // A deleted object, and a failed write, which `error_policy` logs.
+                        _ => {}
+                    }
+                    future::ready(())
+                })
+                .await;
+        });
+        Ok((control, tasks))
+    }
+}
+
+struct Context {
+    control: Control,
+    deployments: Api<ModelDeployment>,
+    /// Consecutive failed status writes, by deployment UID.
+    failures: Mutex<BTreeMap<String, u32>>,
+}
+
+/// Writes the deployment's `Accepted` and `Ready` conditions with a server-side apply, unless
+/// they already say exactly that, so writing a status doesn't wake the watch into another write.
+/// Other writers' conditions are left alone.
+async fn reconcile(
+    deployment: Arc<ModelDeployment>,
+    context: Arc<Context>,
+) -> Result<Action, kube::Error> {
+    let held: Vec<&Condition> = deployment
+        .status
+        .iter()
+        .flat_map(|s| &s.conditions)
+        .filter(|c| CONDITION_TYPES.contains(&c.type_.as_str()))
+        .collect();
+    let conditions: Vec<Condition> = context
+        .control
+        .conditions(&deployment)
+        .into_iter()
+        .map(|(kind, status, reason, message)| {
+            let status = if status { "True" } else { "False" }.to_owned();
+            let previous = held.iter().find(|c| c.type_ == kind);
+            Condition {
+                last_transition_time: previous.filter(|c| c.status == status).map_or_else(
+                    || Time(Timestamp::now()),
+                    |c| c.last_transition_time.clone(),
+                ),
+                message,
+                observed_generation: deployment.meta().generation,
+                reason: reason.to_owned(),
+                status,
+                type_: kind.to_owned(),
+            }
+        })
+        .collect();
+    if conditions.len() != held.len() || !conditions.iter().all(|c| held.contains(&c)) {
+        let patch = json!({
+            "apiVersion": ModelDeployment::api_version(&()),
+            "kind": ModelDeployment::kind(&()),
+            "status": {"conditions": conditions},
+        });
+        context
+            .deployments
+            .patch_status(
+                &deployment.name_any(),
+                &PatchParams::apply(FIELD_MANAGER).force(),
+                &Patch::Apply(patch),
+            )
+            .await?;
+    }
+    if let Some(uid) = deployment.uid() {
+        context.failures.lock().remove(&uid);
+    }
+    Ok(Action::await_change())
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the signature kube's Controller calls"
+)]
+fn error_policy(
+    deployment: Arc<ModelDeployment>,
+    error: &kube::Error,
+    context: Arc<Context>,
+) -> Action {
+    let uid = deployment.uid().unwrap_or_default();
+    let failures = {
+        let mut failures = context.failures.lock();
+        let count = failures.entry(uid.clone()).or_default();
+        *count = count.saturating_add(1);
+        *count
+    };
+    tracing::event!(
+        tracing::Level::WARN,
+        { error.r#type = api_failure(error), k8s.object.uid = uid, lemon8s.failures = failures },
+        "writing a ModelDeployment's status failed"
+    );
+    let retry = FIRST_RETRY.saturating_mul(1 << failures.saturating_sub(1).min(16));
+    Action::requeue(retry.min(MAX_RETRY))
+}
+
+#[cfg(test)]
+mod tests {
+    use kube::core::Status;
+    use kube::runtime::watcher;
+
+    use super::{api_failure, watch_failure};
+
+    #[test]
+    fn a_failed_call_is_told_without_its_message() {
+        let forbidden = || {
+            kube::Error::Api(Box::new(Status {
+                code: 403,
+                reason: "Forbidden".to_owned(),
+                message: r#"users.lemon8s.io "alice" is forbidden: User "system:serviceaccount:lemonade:lemon8s-control" cannot list resource"#.to_owned(),
+                ..Status::default()
+            }))
+        };
+
+        assert_eq!(api_failure(&forbidden()), "403 Forbidden");
+        assert_eq!(
+            watch_failure(&watcher::Error::WatchFailed(forbidden())),
+            "403 Forbidden"
+        );
     }
 }

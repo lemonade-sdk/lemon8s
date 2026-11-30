@@ -1,3 +1,6 @@
+//! lemon8s's tag rules: who may use a session, and which engines may serve it. A label is a set
+//! of tags, and the empty label is public data.
+
 #![cfg_attr(
     not(test),
     deny(
@@ -12,25 +15,31 @@
 )]
 
 mod denial;
-mod deployment;
-mod grant;
-mod ids;
 mod label;
-mod node;
-mod policy;
-mod provenance;
-mod request;
-mod session;
-mod user;
 
 pub use denial::Denial;
-pub use deployment::{Deployment, ModelName};
-pub use grant::Grant;
-pub use ids::{DeploymentId, GrantId, NodeId, RequestId, SessionId, UserId};
 pub use label::{Compartment, Label};
-pub use node::{Node, NodeEvent, NodeState};
-pub use policy::Policy;
-pub use provenance::{ProvenanceEvent, ProvenanceRecord};
-pub use request::{Request, RequestState};
-pub use session::{Session, SessionRevocation};
-pub use user::{User, UserStatus};
+
+/// Someone cleared for `clearance` may use a session at `label` only if it's within that.
+pub fn within_clearance(label: &Label, clearance: &Label) -> Result<(), Denial> {
+    if label.is_subset(clearance) {
+        Ok(())
+    } else {
+        Err(Denial::LabelExceedsClearance {
+            requested: label.clone(),
+            clearance: clearance.clone(),
+        })
+    }
+}
+
+/// An engine trusted for `trust` may serve a session at `label` only if it's within that.
+pub fn trusted(label: &Label, trust: &Label) -> Result<(), Denial> {
+    if label.is_subset(trust) {
+        Ok(())
+    } else {
+        Err(Denial::DeploymentNotTrusted {
+            session: label.clone(),
+            trusted_for: trust.clone(),
+        })
+    }
+}

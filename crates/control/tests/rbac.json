@@ -3,7 +3,6 @@
   "items": [
     {
       "apiVersion": "v1",
-      "automountServiceAccountToken": true,
       "kind": "ServiceAccount",
       "metadata": {
         "name": "lemon8s-control",
@@ -24,8 +23,8 @@
           ],
           "resources": [
             "users",
-            "modeldeployments",
-            "models"
+            "models",
+            "modeldeployments"
           ],
           "verbs": [
             "list",
@@ -37,9 +36,20 @@
             "lemon8s.io"
           ],
           "resources": [
-            "users/status",
-            "modeldeployments/status",
-            "models/status"
+            "sessions"
+          ],
+          "verbs": [
+            "delete",
+            "list",
+            "watch"
+          ]
+        },
+        {
+          "apiGroups": [
+            "lemon8s.io"
+          ],
+          "resources": [
+            "modeldeployments/status"
           ],
           "verbs": [
             "patch"
@@ -76,6 +86,48 @@
           "kind": "ServiceAccount",
           "name": "lemon8s-control",
           "namespace": "lemonade"
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lemon8s-operator",
+        "namespace": "lemonade"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            "lemon8s.io"
+          ],
+          "resources": [
+            "sessions"
+          ],
+          "verbs": [
+            "create",
+            "delete"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lemon8s-operator",
+        "namespace": "lemonade"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lemon8s-operator"
+      },
+      "subjects": [
+        {
+          "apiGroup": "rbac.authorization.k8s.io",
+          "kind": "Group",
+          "name": "lemon8s:operators"
         }
       ]
     },

@@ -1,7 +1,5 @@
-//! lemon8s `control`, the policy decision point: decides on metadata only and keeps its state as
-//! an append-only SQLite event log replayed at startup. Every field its calls carry is a `Name`,
-//! a `KeyHash`, a number or a list of those (`Name` refuses free text), so no call can carry
-//! prompt or output content to control.
+//! lemon8s `control`, the policy decision point: decides on metadata only, from kube's caches of
+//! the operator's custom resources, the sessions, Nodes, and engine `EndpointSlices`.
 
 #![cfg_attr(
     not(test),
@@ -17,25 +15,11 @@
 )]
 
 mod call;
+mod control;
 pub mod crd;
-mod desired;
-mod event;
-mod handle;
-mod operation;
-mod state;
-mod store;
 mod watch;
 mod wire;
 
-pub use call::{
-    Candidate, CheckKey, CloseSession, CompleteRequest, CreateSession, DeploymentStatus, Dispatch,
-    Dispatched, Done, ErrorCode, ErrorReply, FailRequest, ListModels, ModelList, NodeStatus,
-    OpenRequest, OpenSession, ProvenancePage, ReadProvenance, ReadRevocations, ReadStatus, Reason,
-    Rejected, RequestOpened, Revocations, RevokedSession, SessionCreated, StaleWatch, Status,
-};
-pub use desired::{Desired, NodeTarget, REVOCATION_WINDOW, Reconciled};
-pub use handle::{Control, Running};
-pub use operation::Operation;
-pub use state::ControlError;
-pub use store::{LOG_FORMAT, StoreError};
+pub use call::{Candidate, Cut, ErrorCode, ErrorReply, ModelList, RequestOpened};
+pub use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores};
 pub use wire::{KeyHash, Name, WireError};

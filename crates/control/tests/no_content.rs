@@ -1,5 +1,4 @@
 use control::{KeyHash, Name};
-use policy::ProvenanceRecord;
 use serde_json::json;
 
 const HASH: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -51,21 +50,4 @@ fn key_hashes_are_fixed_width_lowercase_hex() {
     assert_eq!(serde_json::to_value(hash).unwrap(), json!(HASH));
     assert!(serde_json::from_value::<KeyHash>(json!(HASH.to_uppercase())).is_err());
     assert!(serde_json::from_value::<KeyHash>(json!(&HASH[..62])).is_err());
-}
-
-#[test]
-fn provenance_records_parse_strictly() {
-    let record = json!({
-        "seq": 3,
-        "epoch": 2,
-        "actor": "alice",
-        "session": 0,
-        "label": ["finance"],
-        "event": {"kind": "request_started", "request": 4},
-        "denial": null,
-    });
-    assert!(serde_json::from_value::<ProvenanceRecord>(record.clone()).is_ok());
-    let mut extra = record;
-    extra["event"]["prompt"] = json!("hi");
-    assert!(serde_json::from_value::<ProvenanceRecord>(extra).is_err());
 }

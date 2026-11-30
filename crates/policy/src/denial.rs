@@ -1,31 +1,68 @@
-use serde::{Deserialize, Serialize};
-
-use crate::deployment::ModelName;
-use crate::ids::{DeploymentId, NodeId};
 use crate::label::Label;
-use crate::node::{NodeEvent, NodeState};
 
-/// Carries labels/IDs, never content, so a decision stays explainable without exposing restricted
-/// data.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// Why a call was refused. It carries labels and object names, never content, so a decision
+/// stays explainable without exposing restricted data. Only `reason` goes to clients.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Denial {
-    UnknownUser,
-    UnknownSession,
-    UnknownDeployment,
-    UnknownNode,
-    UnknownRequest,
+    /// The session's `User` was deleted, or deleted and created again.
     UserRevoked,
-    LabelExceedsClearance { requested: Label, clearance: Label },
-    NotSessionOwner,
+    /// The session was deleted, or deleted and created again.
     SessionClosed,
-    DeploymentNotTrusted { session: Label, trusted_for: Label },
-    NoTrustedDeployment { model: ModelName },
-    NodeNotReady { node: NodeId, state: NodeState },
-    DeploymentNotReady { deployment: DeploymentId },
-    InvalidTransition { from: NodeState, event: NodeEvent },
+    /// The session is past its `expiresAt`.
+    SessionExpired,
+    /// A session would live past the install's maximum lifetime from its creation: `latest` is
+    /// the latest `expiresAt` allowed.
+    ExpiryBeyondMaximum {
+        latest: String,
+    },
+    LabelExceedsClearance {
+        requested: Label,
+        clearance: Label,
+    },
+    UnknownDeployment,
+    /// `trusted_for` holds only tags within the session's clearance.
+    DeploymentNotTrusted {
+        session: Label,
+        trusted_for: Label,
+    },
+    NoTrustedDeployment {
+        model: String,
+    },
+    NodeNotReady {
+        node: String,
+    },
+    DeploymentNotReady {
+        deployment: String,
+    },
+    UnknownRequest,
     RequestNotUnstarted,
     RequestNotStarted,
-    RequestAlreadyTerminal,
+    /// What the request runs on was replaced: its node, deployment, or `Model` was deleted and
+    /// created again, or its node deleted.
     RequestCut,
+    /// A watch has failed for longer than control trusts its cache, so nothing can be checked.
+    WatchFailing,
+}
+
+impl Denial {
+    /// The denial's kind, for logs and error replies.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Denial::UserRevoked => "user_revoked",
+            Denial::SessionClosed => "session_closed",
+            Denial::SessionExpired => "session_expired",
+            Denial::ExpiryBeyondMaximum { .. } => "expiry_beyond_maximum",
+            Denial::LabelExceedsClearance { .. } => "label_exceeds_clearance",
+            Denial::UnknownDeployment => "unknown_deployment",
+            Denial::DeploymentNotTrusted { .. } => "deployment_not_trusted",
+            Denial::NoTrustedDeployment { .. } => "no_trusted_deployment",
+            Denial::NodeNotReady { .. } => "node_not_ready",
+            Denial::DeploymentNotReady { .. } => "deployment_not_ready",
+            Denial::UnknownRequest => "unknown_request",
+            Denial::RequestNotUnstarted => "request_not_unstarted",
+            Denial::RequestNotStarted => "request_not_started",
+            Denial::RequestCut => "request_cut",
+            Denial::WatchFailing => "watch_failing",
+        }
+    }
 }
