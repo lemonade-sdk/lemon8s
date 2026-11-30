@@ -96,6 +96,10 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          if [[ ! $VERSION =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha$ ]]; then
+            echo "::error::$VERSION isn't 0.MINOR.PATCH-alpha"
+            exit 1
+          fi
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
             exit 1
