@@ -706,6 +706,7 @@ impl Control {
         checked.map_err(ErrorReply::from)
     }
 
+    /// Ends a request that didn't complete, started or not, without checking it again.
     pub fn fail_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
         let holder = self.request_of(key, request)?;
         self.inner.requests.lock().open.remove(&request);
