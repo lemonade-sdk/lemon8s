@@ -743,6 +743,86 @@ async fn only_changes_that_can_cut_signal_a_recheck() {
     assert!(changes.has_changed().unwrap());
 }
 
+#[tokio::test]
+async fn a_request_ends_whatever_has_become_of_its_session() {
+    let mut world = World::new();
+    let bobs = started(&world, "key-b", DEPLOYMENT);
+    remove(
+        &mut world.sessions,
+        session("key-b", &user("bob", &["finance"]), &["finance"]),
+    );
+    assert_eq!(
+        denial(world.control.complete_request(&key_hash("key-b"), bobs)),
+        Denial::SessionClosed,
+        "it reports that the session can't use it, and ends it"
+    );
+
+    let completing = started(&world, "key-a", DEPLOYMENT);
+    let failing = world
+        .control
+        .open_request(&key_hash("key-a"), None)
+        .unwrap()
+        .request;
+    let mut expired = session("key-a", &user("alice", &["finance", "legal"]), &["finance"]);
+    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
+    put(&mut world.sessions, expired);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), completing)
+        ),
+        Denial::SessionExpired
+    );
+    world
+        .control
+        .fail_request(&key_hash("key-a"), failing)
+        .unwrap();
+
+    for (key, ended) in [("key-b", bobs), ("key-a", completing), ("key-a", failing)] {
+        assert_eq!(
+            denial(world.control.fail_request(&key_hash(key), ended)),
+            Denial::UnknownRequest,
+            "request {ended} ended once"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_ends_while_a_watch_is_stale() {
+    let world = World::new();
+    let completing = started(&world, "key-a", DEPLOYMENT);
+    let failing = world
+        .control
+        .open_request(&key_hash("key-b"), None)
+        .unwrap()
+        .request;
+
+    world
+        .control
+        .observe::<User>(&Err(watcher::Error::NoResourceVersion));
+    tokio::time::advance(STALE_AFTER).await;
+    assert_eq!(
+        denial(
+            world
+                .control
+                .complete_request(&key_hash("key-a"), completing)
+        ),
+        Denial::WatchFailing
+    );
+    world
+        .control
+        .fail_request(&key_hash("key-b"), failing)
+        .unwrap();
+
+    for (key, ended) in [("key-a", completing), ("key-b", failing)] {
+        assert_eq!(
+            denial(world.control.fail_request(&key_hash(key), ended)),
+            Denial::UnknownRequest
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_watch_failing_past_stale_after_stops_decisions_and_cuts_every_stream() {
     let world = World::new();
