@@ -45,7 +45,9 @@ case "$flavor" in
     fetch https://github.com/kubernetes/minikube/releases/download/v1.39.0/minikube-linux-amd64 \
       b738496da01be06bbaf80c688f57ce25acd3849fbb518155f3a88e03ef555aa4 "$bin/minikube"
     chmod +x "$bin/minikube"
-    minikube start --driver=docker --cni=calico --kubernetes-version=v1.37.2 --wait=all
+    # minikube's default node, 2 CPUs and a quarter of the runner's memory, doesn't fit the gateway's
+    # Guaranteed request beside Lemonade's and its engines' KV caches, which every other flavor fits.
+    minikube start --driver=docker --cni=calico --kubernetes-version=v1.37.2 --cpus=max --memory=max --wait=all
     ;;
   rke2)
     fetch "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
