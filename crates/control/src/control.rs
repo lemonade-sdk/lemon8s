@@ -164,7 +164,9 @@ impl Control {
     }
 
     /// Changes whenever something might end an open request: a change in Kubernetes, a session's
-    /// expiry, or a watch failing for `STALE_AFTER`. On each change, the gateway calls `recheck`.
+    /// expiry, or a watch failing for `STALE_AFTER`. On each change, the gateway marks it seen, as
+    /// `changed()` does, and then calls `recheck`. Marking it after would lose a change made
+    /// during the recheck, and its cut.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.inner.cuts.subscribe()
     }
