@@ -240,6 +240,33 @@ tests:
           path: metadata.name
           value: lemonade-finance-1f39f527
 
+  - it: keeps an engine's name when its tags or its model's approvals are only reordered or repeated
+    template: engines.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          approvedFor: [legal, finance, legal]
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - name: finance
+          model: Qwen3-0.6B
+          tags: [finance, finance]
+          ctxSize: 8192
+    asserts:
+      - equal:
+          path: spec.approvedFor
+          value: [finance, legal]
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: lemonade-finance-1f39f527
+        documentIndex: 1
+
   - it: keeps a model's approvals empty when they're set empty
     template: engines.yaml
     documentIndex: 0
