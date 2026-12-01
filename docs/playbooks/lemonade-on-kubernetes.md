@@ -38,7 +38,7 @@ On Windows, lemon8s runs on the CPU in [Rancher Desktop](https://rancherdesktop.
    helm install lemonade deploy/chart/lemon8s --namespace lemonade --set devices=null --set backend=cpu
    ```
 
-The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 doesn't offer the NPU.
+The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 doesn't offer the NPU. The gateway works there too; its step 1 in [Give each person a key](#give-each-person-a-key-through-the-gateway) says how to build it on Windows.
 
 ## Change a setting
 
@@ -118,6 +118,25 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
    docker build -t lemon8s-gateway:dev crates
    docker build --target cli --output . crates
    docker save lemon8s-gateway:dev | sudo k3s ctr images import -
+   ```
+
+   Other distributions take an image you built in their own way:
+
+   | Distribution | Load an image you built |
+   | --- | --- |
+   | K3s | `docker save <image> \| sudo k3s ctr images import -` |
+   | RKE2 | `docker save <image> \| sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import -` |
+   | kubeadm, with containerd | `docker save <image> \| sudo ctr -n k8s.io images import -` |
+   | k0s | `docker save <image> \| sudo k0s ctr images import -` |
+   | kind | `kind load docker-image <image>` |
+   | minikube | `minikube image load <image>` |
+
+   On Windows, in Git Bash, Rancher Desktop's `nerdctl` builds the image where its Kubernetes finds it, and the CLI is built for Windows with [Rust](https://rustup.rs) and Visual Studio's C++ build tools:
+
+   ```bash
+   nerdctl --namespace k8s.io build -t lemon8s-gateway:dev crates
+   (cd crates && AWS_LC_SYS_PREBUILT_NASM=1 cargo build --release --locked -p cli)
+   cp crates/target/release/lemon8s.exe .
    ```
 
 2. Declare the engines in a values file, each serving one of your [declared models](#declare-models) to one set of tags:

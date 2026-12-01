@@ -241,7 +241,7 @@ jobs:
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,6 +265,12 @@ jobs:
           flavor: k3s
           # K3s's built-in ServiceLB serves the gateway at the host's address, as the README installs it.
           load-balancer: "true"
+
+      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+        uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+        timeout-minutes: 20
+        with:
+          flavor: k3s
 
       - name: Roll back to the base chart
         run: |
@@ -292,7 +298,7 @@ jobs:
   e2e-windows:
     name: End-to-end on Windows, through Rancher Desktop
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -312,6 +318,8 @@ jobs:
           $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', 'rancher-desktop.msi', '/passive', 'ALLUSERS=1', '/lv*x', $log
           if ($install.ExitCode -ne 0) { Get-Content $log -Tail 50; exit $install.ExitCode }
           'C:\Program Files\Rancher Desktop\resources\resources\win32\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          # The CLIs the job builds and downloads, as cluster.sh puts them on PATH on Linux.
+          "$env:RUNNER_TEMP\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Start Kubernetes in Rancher Desktop
         timeout-minutes: 10
@@ -323,12 +331,21 @@ jobs:
             --container-engine.name=containerd --wait --wait-timeout 8m
           timeout 120 bash -c 'until kubectl get nodes | grep -q " Ready"; do sleep 5; done' || { kubectl get nodes -o wide; exit 1; }
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            crates/target/
+          key: rust-windows-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+
       - name: Install lemon8s and run the end-to-end tests
         uses: ./.github/actions/e2e-cpu # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
-        timeout-minutes: 10
-        with:
-          # The gateway's image and CLI are built for Linux; Rancher Desktop doesn't load them yet.
-          gateway: "false"
+        timeout-minutes: 40
+
+      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+        uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+        timeout-minutes: 20
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -337,13 +354,16 @@ jobs:
           kubectl -n lemonade describe pod,pvc || true
           kubectl -n lemonade logs deploy/lemonade --tail=200 || true
           kubectl -n lemonade logs deploy/lemonade --tail=200 -c models || true
-          cat "$RUNNER_TEMP/port-forward.log" || true
+          kubectl -n lemonade logs deploy/lemonade-gateway --tail=200 || true
+          kubectl -n coder logs deploy/coder --tail=200 || true
+          kubectl -n agents describe pods || true
+          cat "$RUNNER_TEMP/port-forward.log" "$RUNNER_TEMP/port-forward-gateway.log" "$RUNNER_TEMP/port-forward-coder.log" || true
           tail -n 200 "$RUNNER_TEMP"/rd-logs/{k3s,background,wsl}.log || true
 
   e2e-flavors:
     name: End-to-end on ${{ matrix.flavor }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -395,122 +415,20 @@ jobs:
           kubectl -n lemonade wait --for=condition=Ready certificate/lemonade-gateway-tls --timeout=1m
           [ "$(kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.metadata.annotations.cert-manager\.io/certificate-name}')" = lemonade-gateway-tls ]
 
+      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+        uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
+        timeout-minutes: 20
+        with:
+          flavor: ${{ matrix.flavor }}
+
       - name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh "$FLAVOR"
 
-  agents-coder:
-    name: Claude Code hosted by Coder, on kind
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CODER_VERSION: 2.40.0
-      CLAUDE_CODE_IMAGE: lemon8s-claude-code:2.1.334
-      CONTEXT_TOKENS: "32768"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-
-      - name: Kind
-        timeout-minutes: 15
-        run: bash .github/scripts/cluster.sh kind
-
-      - name: Build the gateway's image, the CLI, and the Claude Code image, and load the images into kind
-        run: |
-          docker build -t lemon8s-gateway:ci crates
-          docker build --target cli --output "type=local,dest=$RUNNER_TEMP/bin" crates
-          docker build -t "$CLAUDE_CODE_IMAGE" deploy/coder/claude-code
-          bash .github/scripts/load-image.sh kind lemon8s-gateway:ci
-          bash .github/scripts/load-image.sh kind "$CLAUDE_CODE_IMAGE"
-
-      - name: Install lemon8s on the CPU, with the gateway and a public engine whose context holds Claude Code's prompt
-        run: |
-          kubectl create namespace lemonade
-          kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
-          helm install lemonade deploy/chart/lemon8s --namespace lemonade --set devices=null --set backend=cpu -f tests/e2e/models.yaml \
-            --set gateway.image=lemon8s-gateway:ci --set service.type=ClusterIP --set engineParallel=1 \
-            --set-json "engines=[{\"name\": \"agents\", \"model\": \"Qwen3-0.6B\", \"tags\": [], \"ctxSize\": $CONTEXT_TOKENS}]" \
-            --set "node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
-          kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
-          kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
-
-      - name: Install PostgreSQL, the agents namespace, and Coder, as the playbook does
-        env:
-          CODER_CHART_SHA256: 6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/coder.tgz" "https://helm.coder.com/v2/coder_helm_$CODER_VERSION.tgz"
-          echo "$CODER_CHART_SHA256  $RUNNER_TEMP/coder.tgz" | sha256sum -c -
-          kubectl create namespace coder
-          kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted
-          password=$(openssl rand -hex 16)
-          kubectl -n coder create secret generic coder-db --from-literal=password="$password" \
-            --from-literal=url="postgres://coder:$password@postgres:5432/coder?sslmode=disable"
-          kubectl apply -f deploy/coder/postgres.yaml -f deploy/coder/agents.yaml
-          helm install coder "$RUNNER_TEMP/coder.tgz" --namespace coder -f deploy/coder/values.yaml
-          kubectl -n coder rollout status deploy/postgres --timeout=5m
-          kubectl -n coder rollout status deploy/coder --timeout=5m
-
-      - name: Trust the gateway's certificate in workspaces, and put a key for ana in the Secret ana's workspaces read, as the playbook does
-        run: |
-          kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > "$RUNNER_TEMP/lemon8s-ca.pem"
-          kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt="$RUNNER_TEMP/lemon8s-ca.pem"
-          kubectl -n lemonade apply -f - <<'EOF'
-          apiVersion: lemon8s.io/v1alpha1
-          kind: User
-          metadata: {name: ana}
-          spec: {clearance: []}
-          EOF
-          kubectl config view --raw -o json | jq '.users[].user += {"as": "ci-operator", "as-groups": ["lemon8s:operators"]}' > "$RUNNER_TEMP/operator.json"
-          KUBECONFIG="$RUNNER_TEMP/operator.json" lemon8s -n lemonade session create --user ana --expires 1h |
-            tr -d '\n' | kubectl -n agents create secret generic lemon8s-key-ana --from-file=key=/dev/stdin
-
-      - name: Coder's CLI, its first user, ana, and the template
-        env:
-          CODER_CLI_SHA256: 9c06db4a22260ecb3cea6aace490ec1bfb1a924d73c2a0bbe8eb085d697af30a
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/coder-cli.tgz" \
-            "https://github.com/coder/coder/releases/download/v$CODER_VERSION/coder_${CODER_VERSION}_linux_amd64.tar.gz"
-          echo "$CODER_CLI_SHA256  $RUNNER_TEMP/coder-cli.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/coder-cli.tgz" -C "$RUNNER_TEMP/bin" ./coder
-          kubectl -n coder port-forward svc/coder 8080:80 >"$RUNNER_TEMP/port-forward-coder.log" 2>&1 &
-          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz ||
-            { echo "Coder didn't answer through the port-forward"; exit 1; }
-          coder login http://localhost:8080 --first-user-username ana --first-user-email ana@example.com --first-user-full-name Ana \
-            --first-user-password "$(openssl rand -hex 16)" --first-user-trial=false
-          coder templates push claude-code -d deploy/coder/template --variable model=Qwen3-0.6B \
-            --variable context_tokens="$CONTEXT_TOKENS" --yes
-
-      - name: In ana's workspace, Claude Code answers through the gateway, with the engine's context, and the internet and Lemonade are out of reach
-        run: |
-          coder create --template claude-code ws --yes
-          answer=$(coder ssh ws -- 'claude -p "Reply with exactly one word: pong" --output-format json')
-          jq -c '{result, is_error, duration_api_ms, contextWindow: [.modelUsage[].contextWindow]}' <<< "$answer"
-          jq -e '(.result | ascii_downcase | gsub("[^a-z]"; "")) == "pong"' <<< "$answer"
-          jq -e --argjson window "$CONTEXT_TOKENS" '[.modelUsage[].contextWindow] == [$window]' <<< "$answer"
-          lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
-          gateway=$(coder ssh ws -- "curl -s -m 5 --cacert /etc/lemon8s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13308/readyz || true")
-          internet=$(coder ssh ws -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
-          direct=$(coder ssh ws -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")
-          echo "From the workspace, HTTP status 000 meaning no answer: the gateway $gateway, the internet $internet, Lemonade's pod $direct"
-          [ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
-
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: |
-          bash .github/scripts/cluster-state.sh kind
-          kubectl -n coder logs deploy/coder --tail=200 || true
-          kubectl -n agents describe pods || true
-          cat "$RUNNER_TEMP/port-forward-coder.log" || true
-
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, helm3, comment-slop, release-version, e2e-cpu, e2e-windows, e2e-flavors, agents-coder]
+    needs: [lint, rust, helm3, comment-slop, release-version, e2e-cpu, e2e-windows, e2e-flavors]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

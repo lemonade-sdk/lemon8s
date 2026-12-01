@@ -36,9 +36,17 @@ runs:
         FLAVOR: ${{ inputs.flavor }}
         LOAD_BALANCER: ${{ inputs.load-balancer }}
       run: |
-        docker build -t lemon8s-gateway:ci crates
-        docker build --target cli --output "type=local,dest=$RUNNER_TEMP/bin" crates
-        bash .github/scripts/load-image.sh "$FLAVOR" lemon8s-gateway:ci
+        if [ "$RUNNER_OS" = Windows ]; then
+          # Docker on the Windows runner builds only Windows images, so Rancher Desktop builds the gateway's, and cargo the CLI.
+          nerdctl --namespace k8s.io build -t lemon8s-gateway:ci crates
+          (cd crates && AWS_LC_SYS_PREBUILT_NASM=1 cargo build --release --locked -p cli)
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp crates/target/release/lemon8s.exe "$RUNNER_TEMP/bin/"
+        else
+          docker build -t lemon8s-gateway:ci crates
+          docker build --target cli --output "type=local,dest=$RUNNER_TEMP/bin" crates
+          bash .github/scripts/load-image.sh "$FLAVOR" lemon8s-gateway:ci
+        fi
         node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
         address=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
         {

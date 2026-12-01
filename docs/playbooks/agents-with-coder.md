@@ -21,11 +21,11 @@ flowchart LR
 
 - lemon8s with the gateway, installed as the playbook's [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) says, in the `lemonade` namespace with the release name `lemonade`, so workspaces reach the gateway at `lemonade.lemonade.svc`, a name its certificate holds.
 - An engine for the agents, serving a model that calls tools well, for exactly the tags of the keys you'll give people; for keys with no tags, as below, an engine with `tags: []`. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more. Since the gateway turns prompt caching off, the engine processes those tokens, and the whole conversation, again at every turn.
-- Docker, to build the workspace's image, and [Coder's CLI](https://coder.com/docs/install/cli), version 2.40.0.
+- Docker, to build the workspace's image, or on Windows, Rancher Desktop's `nerdctl`, and [Coder's CLI](https://coder.com/docs/install/cli), version 2.40.0.
 
 ## Install
 
-Run these from your clone of lemon8s.
+Run these from your clone of lemon8s; on Windows, in Git Bash.
 
 1. Build the workspace's image and load it into K3s. Claude Code's license doesn't allow others to redistribute it, so lemon8s publishes no image with it: the [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256 when you build.
 
@@ -33,6 +33,8 @@ Run these from your clone of lemon8s.
    docker build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code
    docker save lemon8s-claude-code:2.1.334 | sudo k3s ctr images import -
    ```
+
+   On other distributions, load it as the gateway's [step 1](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) shows for each. On Windows, build it in Rancher Desktop instead: `nerdctl --namespace k8s.io build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code`.
 
 2. Install PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder, which may make workspaces only in `agents`:
 
@@ -73,7 +75,7 @@ Coder's dashboard is then at <http://localhost:8080>. To reach it from another c
 2. Give them a lemon8s User, as in the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway), then, with `operator.json` from those steps, issue their key straight into the Secret their workspaces read, named for their Coder username, so it's never shown:
 
    ```bash
-   KUBECONFIG=operator.json ./lemon8s -n lemonade session create --user ana --expires 30d | tr -d '\n' | kubectl -n agents create secret generic lemon8s-key-ana --from-file=key=/dev/stdin
+   kubectl -n agents create secret generic lemon8s-key-ana --from-literal=key="$(KUBECONFIG=operator.json ./lemon8s -n lemonade session create --user ana --expires 30d)"
    ```
 
    Add `--label` with tags to give the key tags, as long as an engine serves the template's model for exactly those tags.
