@@ -150,7 +150,11 @@ impl Gateway {
             body_budget_size: body_budget,
             idle_timeout,
             engine_parallel,
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            // Lemonade closes a connection after a streamed answer though it says keep-alive, so a
+            // reused one can fail a request already sent.
+            client: Client::builder(TokioExecutor::new())
+                .pool_max_idle_per_host(0)
+                .build(connector),
             engines: Mutex::default(),
         }
     }
@@ -841,6 +845,60 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(!String::from_utf8_lossy(&body).contains("42"), "{body:?}");
+    }
+
+    #[tokio::test]
+    async fn a_request_after_a_streamed_answer_reaches_the_engine_on_a_new_connection() {
+        let (control, _sessions) = control();
+        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = engine.local_addr().unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            Box::new(move |_| format!("http://{address}")),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        // As Lemonade does, it answers each connection's first request, then closes it at the next.
+        let lemonade = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = engine.accept().await.unwrap();
+                let mut received = Vec::new();
+                while !received.ends_with(b"\r\n0\r\n\r\n") {
+                    let mut chunk = [0u8; 4096];
+                    let n = socket.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    received.extend_from_slice(&chunk[..n]);
+                }
+                let answer = "data: [DONE]\n\n";
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nconnection: keep-alive\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{answer}\r\n0\r\n\r\n",
+                            answer.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                let mut next = [0u8; 4096];
+                let _ = socket.read(&mut next).await;
+            }
+        });
+        for _ in 0..2 {
+            let request = Request::post("/v1/chat/completions")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Full::new(Bytes::from_static(
+                    br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#,
+                )))
+                .unwrap();
+            let response = gateway.clone().handle(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, "data: [DONE]\n\n");
+        }
+        lemonade.abort();
     }
 
     #[tokio::test]
