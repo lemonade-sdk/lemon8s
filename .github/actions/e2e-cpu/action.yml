@@ -77,6 +77,13 @@ runs:
           values+=(--skip-crds --set clusterResources=false --set "gateway.apiServer.cidrs={${cidrs%,}}" --set "gateway.apiServer.ports={${ports%,}}" --kube-as-user ci-namespace-admin)
         fi
         helm install lemonade "$CHART" --namespace lemonade "${values[@]}"
+        if [ "$INSTALL_AS" = namespace-admin ]; then
+          # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
+          kubectl create namespace plain
+          kubectl -n plain create rolebinding ci-namespace-admin --clusterrole=admin --user=ci-namespace-admin
+          helm install plain "$CHART" --namespace plain --set devices=null --set backend=cpu --skip-crds --kube-as-user ci-namespace-admin
+          helm uninstall plain --namespace plain --kube-as-user ci-namespace-admin --wait
+        fi
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
         [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
 
