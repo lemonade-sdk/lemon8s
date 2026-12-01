@@ -123,6 +123,19 @@ struct Engine {
     service: Option<String>,
 }
 
+impl From<Engine> for Candidate {
+    fn from(engine: Engine) -> Self {
+        Self {
+            deployment: engine.name,
+            model: engine.served,
+            model_created: engine.model_created,
+            node: engine.node,
+            // Ready engines have one: readiness reads its EndpointSlices.
+            engine_service: engine.service.unwrap_or_default(),
+        }
+    }
+}
+
 /// Why control doesn't place work on a `ModelDeployment` at all.
 enum Unaccepted {
     ModelNotFound,
@@ -571,16 +584,7 @@ impl Control {
                 unready,
             });
         }
-        let ready = ready
-            .into_iter()
-            .map(|(e, _)| Candidate {
-                deployment: e.name,
-                model: e.served,
-                model_created: e.model_created,
-                node: e.node,
-                engine_service: e.service.unwrap_or_default(),
-            })
-            .collect();
+        let ready = ready.into_iter().map(|(e, _)| Candidate::from(e)).collect();
         Ok((ready, unready))
     }
 
@@ -603,15 +607,16 @@ impl Control {
         })
     }
 
-    /// Re-authorizes the request, binds it to `deployment` and starts it. Returns the node it
-    /// runs on. Register the request's stream before calling this: a cut can arrive before it
+    /// Re-authorizes the request, binds it to `deployment` and starts it. Returns the deployment
+    /// as it authorized it, engine Service included, which may have changed since the request
+    /// opened. Register the request's stream before calling this: a cut can arrive before it
     /// returns.
     pub fn dispatch(
         &self,
         key: &KeyHash,
         request: u64,
         deployment: &Name,
-    ) -> Result<String, ErrorReply> {
+    ) -> Result<Candidate, ErrorReply> {
         // Under the lock from the first read of the caches, a recheck sees the request either
         // unstarted, before this reads them, or started, and can't audit its cut before this
         // audits the grant.
@@ -654,7 +659,7 @@ impl Control {
                     ..audit
                 }
                 .write(Ok(()));
-                Ok(engine.node)
+                Ok(Candidate::from(engine))
             }
             Err(denial) => {
                 audit.write(Err(&denial));

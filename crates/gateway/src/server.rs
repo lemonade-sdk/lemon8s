@@ -360,16 +360,17 @@ impl Gateway {
             return Ok(busy());
         };
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
-        self.control.dispatch(&key, guard.request, &deployment)?;
+        // The engine as dispatch authorized it, which may have changed since the request opened.
+        let engine = self.control.dispatch(&key, guard.request, &deployment)?;
         if let Value::Object(fields) = &mut body {
             fields.insert(
                 "model".to_owned(),
-                Value::String(format!("user.{}", candidate.deployment)),
+                Value::String(format!("user.{}", engine.deployment)),
             );
         }
         let upstream = Request::post(format!(
             "{}{path}",
-            (self.engine_url)(&candidate.engine_service)
+            (self.engine_url)(&engine.engine_service)
         ))
         .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
         .header(CONTENT_TYPE, "application/json")
@@ -387,7 +388,7 @@ impl Gateway {
         drop(body);
         let unreachable = |code, message: &str| {
             tracing::warn!(
-                deployment = candidate.deployment,
+                deployment = engine.deployment,
                 code,
                 "an engine didn't answer"
             );
@@ -414,7 +415,7 @@ impl Gateway {
             parts.status,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
         ) {
-            tracing::warn!(deployment = candidate.deployment, status = %parts.status, "Lemonade refused the gateway's request");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, "Lemonade refused the gateway's request");
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
