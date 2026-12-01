@@ -177,7 +177,8 @@ impl Gateway {
             (&Method::GET, "/v1/models") => None,
             (&Method::POST, "/v1/chat/completions") => Some(Route::ChatCompletions),
             (&Method::POST, "/v1/responses") => Some(Route::Responses),
-            (_, "/v1/models" | "/v1/chat/completions" | "/v1/responses") => {
+            (&Method::POST, "/v1/messages") => Some(Route::Messages),
+            (_, "/v1/models" | "/v1/chat/completions" | "/v1/responses" | "/v1/messages") => {
                 return Ok(refused(&Refusal::new(
                     StatusCode::METHOD_NOT_ALLOWED,
                     "method_not_allowed",
@@ -188,15 +189,22 @@ impl Gateway {
                 return Ok(refused(&Refusal::new(
                     StatusCode::NOT_FOUND,
                     "route_not_served",
-                    "the gateway serves /v1/chat/completions, /v1/responses, and /v1/models",
+                    "the gateway serves /v1/chat/completions, /v1/responses, /v1/messages, and /v1/models",
                 )));
             }
         };
-        let key = request
-            .headers()
+        let headers = request.headers();
+        // Anthropic's clients send their key as x-api-key unless given a bearer token.
+        let key = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "))
+            .or_else(|| {
+                headers
+                    .get("x-api-key")
+                    .filter(|_| route == Some(Route::Messages))
+                    .and_then(|value| value.to_str().ok())
+            })
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(KeyHash::of);
@@ -378,7 +386,7 @@ impl Gateway {
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
-        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment)));
+        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment))?);
         drop(checked);
         drop(body);
         let upstream = Request::post(format!(
@@ -949,6 +957,84 @@ mod tests {
             assert_eq!(body, "data: [DONE]\n\n");
         }
         lemonade.abort();
+    }
+
+    #[tokio::test]
+    async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_without_what_is_stripped() {
+        let (control, _sessions) = control();
+        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = engine.local_addr().unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            Box::new(move |_| format!("http://{address}")),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let body = json!({
+            "model": "Qwen3-0.6B",
+            "max_tokens": 32,
+            "metadata": {"user_id": "ana"},
+            "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": "What is 7 times 6?"}]
+        });
+        let request = |path: &str| {
+            Request::post(path)
+                .header("x-api-key", KEY)
+                .body(Full::new(Bytes::from(body.to_string())))
+                .unwrap()
+        };
+        let chat = gateway
+            .clone()
+            .handle(request("/v1/chat/completions"))
+            .await
+            .unwrap();
+        assert_eq!(chat.status(), StatusCode::UNAUTHORIZED);
+        let call = tokio::spawn(gateway.handle(request("/v1/messages")));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let mut received = Vec::new();
+        // The body comes as one chunk of a chunked request.
+        while !received.ends_with(b"\r\n0\r\n\r\n") {
+            let mut chunk = [0u8; 4096];
+            let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(n > 0, "{}", String::from_utf8_lossy(&received));
+            received.extend_from_slice(&chunk[..n]);
+        }
+        let text = String::from_utf8(received).unwrap();
+        assert!(text.starts_with("POST /v1/messages HTTP/1.1"), "{text}");
+        let (start, end) = (text.find('{').unwrap(), text.rfind('}').unwrap());
+        let sent: Value = serde_json::from_str(&text[start..=end]).unwrap();
+        assert_eq!(
+            sent,
+            json!({
+                "model": "user.engine-finance",
+                "max_tokens": 32,
+                "system": [{"type": "text", "text": "Be brief."}],
+                "messages": [{"role": "user", "content": "What is 7 times 6?"}]
+            })
+        );
+        let answer = r#"{"type": "message", "model": "user.engine-finance", "content": [{"type": "text", "text": "42"}]}"#;
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().contains_key(label::HEADER));
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["model"], "Qwen3-0.6B");
+        assert_eq!(answer["content"][0]["text"], "42");
     }
 
     #[tokio::test]

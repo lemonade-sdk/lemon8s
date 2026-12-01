@@ -7,6 +7,7 @@ import os
 import pathlib
 import subprocess
 import time
+import urllib.error
 import urllib.request
 
 import fastjsonschema
@@ -29,6 +30,28 @@ ANSWER = {
     "temperature": 0,
     "max_tokens": 32,
     "enable_thinking": False,
+}
+
+# The same question on the Messages API, where only the prompt turns Qwen3's reasoning off.
+MESSAGE = {
+    "max_tokens": 32,
+    "temperature": 0,
+    "messages": [
+        {
+            "role": "user",
+            "content": "What is 7 times 6? Answer with the number only. /no_think",
+        }
+    ],
+}
+
+MULTIPLY = {
+    "name": "multiply",
+    "description": "Multiplies two integers.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+    },
 }
 
 
@@ -136,6 +159,31 @@ def stream(
     return headers, events, first_content or started, time.monotonic()
 
 
+def messages_call(
+    gateway: Lemonade, body: dict, key: str
+) -> tuple[int, dict, email.message.Message]:
+    """Sends one Messages API request with its key as `x-api-key`, as Anthropic's SDKs do.
+
+    Args:
+        gateway: The gateway.
+        body: The request.
+        key: The key to send.
+
+    Returns:
+        The HTTP status, the decoded body, and the response headers.
+    """
+    request = gateway.request("/v1/messages", body, authorized=False)
+    request.add_header("x-api-key", key)
+    request.add_header("anthropic-version", "2023-06-01")
+    try:
+        with urllib.request.urlopen(
+            request, timeout=600, context=gateway.context
+        ) as answer:
+            return answer.status, json.load(answer), answer.headers
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read() or b"{}"), error.headers
+
+
 def responses_text(response: dict) -> str:
     """The text of a Responses API answer's messages, without its reasoning."""
     return "".join(
@@ -188,6 +236,146 @@ def test_the_responses_api_answers_too(gateway, model, keys):
     assert "42" in responses_text(response), response
     assert response["model"] == model, response
     assert label(headers)["confidentiality"] == ["finance"]
+
+
+def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, keys):
+    status, message, headers = messages_call(
+        gateway,
+        {
+            "model": model,
+            **MESSAGE,
+            "system": [
+                {
+                    "type": "text",
+                    "text": "Be brief.",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+            "metadata": {"user_id": "ana"},
+        },
+        keys["finance"],
+    )
+    assert status == 200, message
+    assert message["type"] == "message", message
+    assert "42" in message["content"][0]["text"], message
+    assert message["model"] == model, message
+    assert label(headers)["confidentiality"] == ["finance"]
+
+
+def test_a_messages_api_answer_streams_to_message_stop_with_its_label(
+    gateway, model, keys
+):
+    request = gateway.request(
+        "/v1/messages", {"model": model, **MESSAGE, "stream": True}, key=keys["finance"]
+    )
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        headers = answer.headers
+        events = [
+            json.loads(line.removeprefix(b"data: "))
+            for line in answer
+            if line.startswith(b"data: ")
+        ]
+    assert headers["Content-Type"].startswith("text/event-stream")
+    assert label(headers)["confidentiality"] == ["finance"]
+    assert events[0]["type"] == "message_start", events
+    assert events[-1]["type"] == "message_stop", events
+    text = "".join(
+        event["delta"].get("text", "")
+        for event in events
+        if event["type"] == "content_block_delta"
+    )
+    assert "42" in text, events
+
+
+def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
+    gateway, model, keys
+):
+    asked = {
+        "model": model,
+        "max_tokens": 128,
+        "temperature": 0,
+        "system": "Answer with the multiply tool. /no_think",
+        "tools": [{**MULTIPLY, "cache_control": {"type": "ephemeral"}}],
+        "messages": [{"role": "user", "content": "What is 7 times 6? /no_think"}],
+    }
+    status, called, _ = messages_call(gateway, asked, keys["finance"])
+    assert status == 200, called
+    assert called["stop_reason"] == "tool_use", called
+    (call,) = [block for block in called["content"] if block["type"] == "tool_use"]
+    assert call["name"] == "multiply", called
+    assert sorted(call["input"].values()) == [6, 7], called
+    asked["messages"] += [
+        {"role": "assistant", "content": called["content"]},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call["id"],
+                    "content": [{"type": "text", "text": "42"}],
+                }
+            ],
+        },
+    ]
+    status, answered, _ = messages_call(gateway, asked, keys["finance"])
+    assert status == 200, answered
+    assert answered["stop_reason"] == "end_turn", answered
+    assert "42" in answered["content"][0]["text"], answered
+
+
+def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, keys):
+    # A 1x1 PNG, which Lemonade drops from a tool result before the engine sees it.
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    status, answered, _ = messages_call(
+        gateway,
+        {
+            "model": model,
+            "max_tokens": 128,
+            "temperature": 0,
+            "system": "Answer with the multiply tool. /no_think",
+            "tools": [MULTIPLY],
+            "messages": [
+                {"role": "user", "content": "What is 7 times 6? /no_think"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "call_1",
+                            "name": "multiply",
+                            "input": {"a": 7, "b": 6},
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "call_1",
+                            "content": [
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": "image/png",
+                                        "data": pixel,
+                                    },
+                                },
+                                {"type": "text", "text": "42"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        },
+        keys["finance"],
+    )
+    assert status == 200, answered
+    assert "42" in answered["content"][0]["text"], answered
 
 
 def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
@@ -347,6 +535,44 @@ def test_fields_the_operator_owns_are_refused(
 ):
     body = {"model": model, "input": "hi", "messages": ANSWER["messages"], field: value}
     status, refused, headers = gateway.call(path, body, key=keys["finance"])
+    assert status == 400, refused
+    assert refused["error"]["code"] == code, refused
+    assert label(headers)["confidentiality"] == ["finance"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("container", "container_1", "unsupported_field"),
+        ("ctx_size", 4096, "operator_field"),
+        ("cache_prompt", True, "operator_field"),
+        (
+            "messages",
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "document",
+                            "source": {
+                                "type": "text",
+                                "media_type": "text/plain",
+                                "data": "42",
+                            },
+                        }
+                    ],
+                }
+            ],
+            "unsupported_input",
+        ),
+    ],
+)
+def test_the_messages_api_refuses_what_it_doesnt_serve(
+    gateway, model, keys, field, value, code
+):
+    status, refused, headers = messages_call(
+        gateway, {"model": model, **MESSAGE, field: value}, keys["finance"]
+    )
     assert status == 400, refused
     assert refused["error"]["code"] == code, refused
     assert label(headers)["confidentiality"] == ["finance"]
