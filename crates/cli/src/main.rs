@@ -108,6 +108,37 @@ fn new_key() -> Result<String, String> {
     Ok(format!("l8s-{}", hex::encode(bytes)))
 }
 
+/// The longest a key in `namespace` may last, in days, as its gateway's Deployment sets it.
+async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
+    let gateways: Api<Deployment> = Api::namespaced(client, namespace);
+    let listed = gateways
+        .list(
+            &ListParams::default()
+                .labels("app.kubernetes.io/name=lemon8s,app.kubernetes.io/component=gateway"),
+        )
+        .await
+        .map_err(|e| format!("finding the gateway in {namespace}: {e}"))?;
+    let [gateway] = listed.items.as_slice() else {
+        return Err(format!(
+            "{namespace} has {} lemon8s gateways, not one",
+            listed.items.len()
+        ));
+    };
+    // k8s-openapi's Deployment always has a spec; its pod template's spec is optional.
+    let pod = gateway
+        .spec
+        .template
+        .spec
+        .as_ref()
+        .ok_or_else(|| format!("the gateway in {namespace} has no pod spec"))?;
+    pod.containers
+        .iter()
+        .flat_map(|c| c.env.iter().flatten())
+        .find(|e| e.name == MAX_DAYS)
+        .and_then(|e| e.value.as_deref()?.parse().ok())
+        .ok_or_else(|| format!("the gateway in {namespace} doesn't set {MAX_DAYS}"))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -140,23 +171,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             label,
             expires,
         } => {
-            let gateways: Api<Deployment> = Api::namespaced(client.clone(), &namespace);
-            let listed =
-                gateways
-                    .list(&ListParams::default().labels(
-                        "app.kubernetes.io/name=lemon8s,app.kubernetes.io/component=gateway",
-                    ))
-                    .await
-                    .map_err(|e| format!("finding the gateway in {namespace}: {e}"))?;
-            let max_days: i64 = listed
-                .items
-                .iter()
-                .filter_map(|d| d.spec.template.spec.as_ref())
-                .flat_map(|pod| &pod.containers)
-                .flat_map(|c| c.env.iter().flatten())
-                .find(|e| e.name == MAX_DAYS)
-                .and_then(|e| e.value.as_deref()?.parse().ok())
-                .ok_or_else(|| format!("{namespace} has no lemon8s gateway"))?;
+            let max_days = max_days(client.clone(), &namespace).await?;
             if expires > SignedDuration::from_hours(max_days.saturating_mul(24)) {
                 return Err(format!(
                     "keys in {namespace} last at most {max_days} days (sessions.maxLifetimeDays)"
