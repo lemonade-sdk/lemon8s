@@ -82,9 +82,11 @@ case "$flavor" in
 esac
 
 timeout 300 bash -c 'until kubectl get nodes | grep -q " Ready"; do sleep 2; done' || { kubectl get nodes -o wide; exit 1; }
+# kubectl wait resolves its selector once, and a network plugin may replace the DNS pods it found, as
+# Cilium's operator does, so each attempt looks them up again.
 {
   timeout 300 bash -c 'until kubectl -n kube-system get pods -l k8s-app=kube-dns -o name | grep -q .; do sleep 2; done' &&
-    kubectl -n kube-system wait --for=condition=Ready pod -l k8s-app=kube-dns --timeout=5m
+    timeout 300 bash -c 'until kubectl -n kube-system wait --for=condition=Ready pod -l k8s-app=kube-dns --timeout=20s; do sleep 2; done'
 } || { echo "cluster DNS isn't ready" >&2; kubectl -n kube-system get pods -o wide; exit 1; }
 
 # k0s, RKE2, and kubeadm ship no default storage class; Rancher's local-path provisioner is the one K3s bundles.
