@@ -59,6 +59,8 @@ The chart supports Kubernetes 1.35 to 1.37, and should run on any distribution w
 
 The [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md) playbook compares this with Lemonade on its own and covers changing settings, reaching it from another computer, giving each person a key through the gateway, issuing new keys, uninstalling, troubleshooting, and common questions.
 
+[Host agents with Coder](docs/playbooks/agents-with-coder.md) runs Claude Code for each person on the cluster, with every model call going through the gateway.
+
 ## Contributing
 
 Questions and ideas are welcome in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). See [CONTRIBUTING.md](.github/CONTRIBUTING.md), report vulnerabilities as [SECURITY.md](.github/SECURITY.md) describes, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).

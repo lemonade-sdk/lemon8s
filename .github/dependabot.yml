@@ -38,3 +38,19 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+
+  - package-ecosystem: docker
+    directories:
+      - /deploy/coder
+      - /deploy/coder/claude-code
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: terraform
+    directory: /deploy/coder/template
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
