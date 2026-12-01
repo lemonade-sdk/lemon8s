@@ -180,10 +180,10 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
    USERS
    ```
 
-5. Issue keys as a member of the `lemon8s:operators` group, which alone may create them. A cluster admin outside the group can act as a member with a copy of their kubeconfig:
+5. Issue keys as a member of the `lemon8s:operators` group, which alone may create them. A cluster admin outside the group can act as a member with a copy of their kubeconfig, which holds their credentials, so only they may read it:
 
    ```bash
-   kubectl config view --raw -o json | jq '.users[].user += {"as": "'"$USER"'", "as-groups": ["lemon8s:operators"]}' > operator.json
+   (umask 077 && touch operator.json && chmod 600 operator.json && kubectl config view --raw -o json | jq '.users[].user += {"as": "'"$USER"'", "as-groups": ["lemon8s:operators"]}' > operator.json)
    KUBECONFIG=operator.json ./lemon8s -n lemonade session create --user ana --label finance --expires 30d
    ```
 
@@ -203,6 +203,8 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
    They ask for a model by its name in `models`. The gateway serves `/v1/chat/completions`, `/v1/responses`, and `/v1/models`, which lists only the models an engine serves for their key's tags. Every answer carries a `Lemon8s-Label` header, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, refusals included, once the gateway knows the key's session; answers to a missing or invalid key, and to paths it doesn't serve, carry none. It's version 1 of lemon8s's label, which the chart's [label.schema.json](../../deploy/chart/lemon8s/label.schema.json) describes: `confidentiality` lists the tags of data the answer holds, in ascending order, and an empty list is public data; `integrity` is always `untrusted`, since a model's output can be steered by what went into it. An answer that isn't streamed names the model as they asked for it; a streamed one names the engine's model in Lemonade, until a later release.
 
 The gateway turns prompt caching off on every request, so people with the same tags can't tell from timing what each other asked; each turn processes the whole conversation again. It refuses fields that steer the engine, such as `id_slot` or `ctx_size`, and, on the Responses API, references to stored responses or items. The gateway sends each engine four requests at once and holds 32 more for up to 30 seconds; past that, it answers 429 with `Retry-After`. It reads at most 128 MiB of request bodies at once, and a stream silent for `gateway.idleTimeoutSeconds`, 60 by default, ends as cut off; Lemonade sends a comment every second while it works, prefill included.
+
+The gateway refuses new requests at once when any of these happens, but doesn't yet end an answer already streaming, which runs to its end however long that takes: the key is closed or expires; its User is deleted, or their clearance stops covering the key's tags; the engine's label changes; the engine's ModelDeployment, its Model, or its Node is deleted or created again; or one of control's watches fails for more than 80 seconds. An answer that isn't streamed is withheld if any of these happens before it's done. A later release ends streaming answers too.
 
 A namespace admin can install without cluster-wide rights, once a cluster admin has applied the custom resource definitions and the chart's cluster-scoped objects. Those include a ClusterRole that lets every namespace admin manage lemon8s's objects in their namespace, so each namespace admin is a full lemon8s operator there, Users and Sessions included. That grants nothing they don't already have: they can read Lemonade's own key from its Secret. The cluster admin, with the namespace admin's values:
 

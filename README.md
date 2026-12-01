@@ -14,7 +14,7 @@ Goal: one private AI endpoint for your team, with the easy deployment of Lemonad
 
 Today lemon8s runs [Lemonade](https://github.com/lemonade-sdk/lemonade)'s server on Kubernetes, on one host. People and their AI agents connect with any OpenAI-compatible app and an API key. With its gateway, which you build from this repository until the first release publishes its image, each person gets a key of their own over HTTPS, and conversations with different tags of data run on different engines. It's tested with [K3s](https://k3s.io), a lightweight Kubernetes, on a Strix Halo (Ryzen AI Max+ 395), with Lemonade's Vulkan, ROCm, and CPU backends.
 
-Planned: answers that stop as soon as a key is closed; more hosts behind the same URL; and NPUs as well as GPUs.
+Planned: answers that stop as soon as their key, their person's clearance, or their engine no longer allows them; more hosts behind the same URL; and NPUs as well as GPUs.
 
 ## Try it
 
