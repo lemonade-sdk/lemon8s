@@ -416,7 +416,7 @@
                             "pattern": "^[0-9a-f]{64}$",
                             "type": "string"
                           },
-                          "description": "Each file's path in the repository, to its SHA-256 in lowercase hex.",
+                          "description": "Each file's path in the repository, to its SHA-256 in lowercase hex. Only recipes whose\nfiles Lemonade lists, such as `llamacpp`, can be pinned.",
                           "maxProperties": 64,
                           "minProperties": 1,
                           "type": "object",
@@ -429,8 +429,7 @@
                         }
                       },
                       "required": [
-                        "checkpoint",
-                        "files"
+                        "checkpoint"
                       ],
                       "type": "object"
                     },

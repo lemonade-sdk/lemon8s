@@ -24,6 +24,8 @@
 {{- fail (printf "engine %s serves %s, which models doesn't list" .name .model) }}
 {{- end }}
 {{- end }}
+{{- /* Recipes whose files Lemonade lists, so the pod checks their pins: it lists a vLLM model as its snapshot directory, and FastFlowLM keeps its own downloads. */}}
+{{- $pinned := list "llamacpp" "llamacpp-hrx" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -48,11 +50,13 @@ data:
   {{- end }}
   model-{{ $i }}.json: |
     {{- $definition | toPrettyJson | nindent 4 }}
+  {{- if has $model.recipe $pinned }}
   {{- range $role, $checkpoint := $model.checkpoints }}
   model-{{ $i }}-{{ $role }}.sha256: |
     {{- range $path, $sha256 := $checkpoint.files }}
     {{ $sha256 }}  {{ $path }}
     {{- end }}
+  {{- end }}
   {{- end }}
   {{- end }}
   {{- range $i, $engine := .Values.engines }}
@@ -61,6 +65,8 @@ data:
   {{- range $role, $checkpoint := $model.checkpoints }}
   {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
   {{- end }}
+  {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false "ctx_size" $engine.ctxSize) }}
+  {{- if eq $model.recipe "llamacpp" }}
   {{- $args := ($model.recipeOptions | default dict).llamacpp_args | default "" }}
   {{- if regexMatch "(^|\\s)(--parallel|-np)(\\s|=|$)" $args }}
   {{- fail (printf "model %s sets llamacpp's slots; set engineParallel instead" $model.name) }}
@@ -69,7 +75,9 @@ data:
   {{- $slots := printf "--parallel %d" (int $.Values.engineParallel) }}
   {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148); a --cache-ram in the model's own arguments comes after it, so it takes precedence. */}}
   {{- $cache := "--cache-ram 0 --no-cache-idle-slots" }}
-  {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) "llamacpp_args" (join " " (compact (list $cache $args $slots)))) }}
+  {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) }}
+  {{- $_ := set $options "llamacpp_args" (join " " (compact (list $cache $args $slots))) }}
+  {{- end }}
   {{- $definition := dict "model_name" (printf "user.%s" (include "lemon8s.deploymentObject" (list $ $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
   {{- with $model.source }}
   {{- $_ := set $definition "source" . }}
@@ -83,8 +91,10 @@ data:
   {{- with .Values.models }}
   models.txt: |
     {{- range $i, $model := . }}
+    {{- if has $model.recipe $pinned }}
     {{- range $role, $_ := $model.checkpoints }}
     user.{{ $model.name }} {{ $role }} model-{{ $i }}-{{ $role }}.sha256
+    {{- end }}
     {{- end }}
     {{- end }}
   {{- end }}

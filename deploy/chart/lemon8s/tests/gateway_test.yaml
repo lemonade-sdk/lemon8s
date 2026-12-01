@@ -389,6 +389,39 @@ tests:
           path: data["model-0.json"]
           pattern: '"llamacpp_args": "--cache-ram 1024 -fa on"'
 
+  - it: gives a vLLM engine its own context and no llama.cpp arguments, and its Model no pins
+    templates:
+      - configmap.yaml
+      - engines.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: vllm
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+      engines:
+        - name: finance
+          model: Qwen3-0.6B
+          tags: [finance]
+          ctxSize: 8192
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 8192\s'
+        template: configmap.yaml
+      - notMatchRegex:
+          path: data["engine-0.json"]
+          pattern: llamacpp_args
+        template: configmap.yaml
+      - equal:
+          path: spec.checkpoints
+          value:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+        template: engines.yaml
+        documentIndex: 0
+
   - it: refuses a model whose own arguments set the engines' slots
     template: configmap.yaml
     set:

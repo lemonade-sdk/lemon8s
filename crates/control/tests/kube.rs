@@ -21,7 +21,9 @@ use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
-use kube::api::{DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{
+    ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
+};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
 use kube::discovery::{self, Scope};
@@ -605,6 +607,12 @@ async fn the_api_server_enforces_the_crd_rules() {
 async fn the_api_server_enforces_the_model_rules() {
     let cluster = Cluster::connect().await;
     let models = cluster.api::<Model>();
+    // As written, without a typed Model's serde in between.
+    let raw: Api<DynamicObject> = Api::namespaced_with(
+        cluster.client.clone(),
+        &cluster.namespace,
+        &ApiResource::erase::<Model>(&()),
+    );
 
     let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
     let pinned = "ab".repeat(32);
@@ -638,16 +646,30 @@ async fn the_api_server_enforces_the_model_rules() {
                      "approvedFor": []},
         });
         let (code, message) = refusal(
-            models
-                .create(
-                    &PostParams::default(),
-                    &serde_json::from_value(object).unwrap(),
-                )
-                .await,
+            raw.create(
+                &PostParams::default(),
+                &serde_json::from_value(object).unwrap(),
+            )
+            .await,
         );
         assert_eq!(code, 422, "{message}");
         assert!(message.contains(refused), "{refused}: {message}");
     }
+    let unpinned = json!({
+        "apiVersion": "lemon8s.io/v1alpha1",
+        "kind": "Model",
+        "metadata": {"name": "unpinned"},
+        "spec": {"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [],
+                 "checkpoints": {"main": {"checkpoint": "Qwen/Qwen3-0.6B"}}},
+    });
+    let created = models
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(unpinned).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(created.spec.checkpoints["main"].files.is_empty());
 
     let created = cluster.create(&model("qwen3", MODEL, &["finance"])).await;
     assert_eq!(created.spec.source, "huggingface");

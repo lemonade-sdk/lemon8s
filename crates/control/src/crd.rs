@@ -167,7 +167,9 @@ pub struct Checkpoint {
     /// Lemonade's checkpoint, such as `unsloth/Qwen3-0.6B-GGUF:Q4_0`.
     #[schemars(length(min = 1, max = 512))]
     pub checkpoint: String,
-    /// Each file's path in the repository, to its SHA-256 in lowercase hex.
+    /// Each file's path in the repository, to its SHA-256 in lowercase hex. Only recipes whose
+    /// files Lemonade lists, such as `llamacpp`, can be pinned.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(with = "Files")]
     pub files: BTreeMap<String, String>,
 }

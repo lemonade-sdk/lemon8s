@@ -62,7 +62,7 @@ The volume's size and storage class are set at install, and an upgrade can't cha
 
 ## Declare models
 
-List llama.cpp GGUF models in a values file, with the SHA-256 of every file each one loads. Before Lemonade starts, the pod downloads the models it doesn't have yet. It then checks that each role's files are exactly the ones pinned, and that each matches its pin. Lemonade then serves each model under its name:
+List models in a values file, each llama.cpp model with the SHA-256 of every file it loads. Before Lemonade starts, the pod downloads the models it doesn't have yet. It then checks that each llama.cpp model's files are exactly the ones pinned, and that each matches its pin. Lemonade then serves each model under its name:
 
 ```yaml
 models:
@@ -80,7 +80,8 @@ helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
 ```
 
 - **First install:** the download happens while the pod shows `Init:0/1`, so add `--wait`, and give a large model a `--timeout` longer than Helm's default of 5 minutes.
-- **Fields:** `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` mean what they mean in Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md). `recipe` must be `llamacpp`, since only GGUF files are checked. A vision model adds an `mmproj` role beside `main`.
+- **Fields:** `recipe`, `checkpoints`, `labels`, `recipeOptions`, and `source` mean what they mean in Lemonade's [custom models](https://github.com/lemonade-sdk/lemonade/blob/main/docs/guide/configuration/custom-models.md). `recipe` is one of the recipes Lemonade serves chat with on Linux without a container of its own: `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm`. A vision model adds an `mmproj` role beside `main`.
+- **Only llama.cpp models are pinned:** Lemonade lists a vLLM model's files as one snapshot directory, and FastFlowLM keeps its own downloads, so a `vllm` or `flm` model has no `files`, and Lemonade downloads it as its source has it. An engine's slots and cache settings, under the gateway's engines, apply to `llamacpp` engines only.
 - **Pins:** each file is named by its path in the repository. Pin every file a role loads, including each shard of a split GGUF: the pod refuses a role whose files differ from the list.
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`, as in `curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF/tree/main?recursive=true"`.
   - A file with no `lfs` entry isn't in LFS, so pin it with `sha256sum` on a downloaded copy.
@@ -144,7 +145,7 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
 
    An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new Model and new engines, under new names, and no live object changes its label: until the upgrade deletes them, the old engines keep their old Model and label, and the new engines take work once the old Model is gone, since control serves only the older of two Models with the same name. The upgrade also restarts Lemonade, which ends the old engines' processes and their caches, so no engine ever holds data of two labels. The old registration stays on the volume, unused, until `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<its name>`.
 
-   Each engine's llama-server runs with `--cache-ram 0 --no-cache-idle-slots`, so it keeps no prompt cache in host memory, where llama.cpp can restore one conversation's content into another ([issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)); a `--cache-ram` in a model's own `llamacpp_args` comes after it, so it takes precedence. Lemonade's pod also sets `radv_clear_lds=true`, so on Vulkan the GPU's local memory is cleared between processes.
+   Each `llamacpp` engine's llama-server runs with `--cache-ram 0 --no-cache-idle-slots`, so it keeps no prompt cache in host memory, where llama.cpp can restore one conversation's content into another ([issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)); a `--cache-ram` in a model's own `llamacpp_args` comes after it, so it takes precedence. Lemonade's pod also sets `radv_clear_lds=true`, so on Vulkan the GPU's local memory is cleared between processes.
 
 3. Install or upgrade with the gateway, the Node Lemonade runs on, and the addresses apps reach it at, which the certificate must name. Helm installs the custom resource definitions only on a first install, so an upgrade applies them first:
 
