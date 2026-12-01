@@ -1,6 +1,6 @@
-//! What the gateway lets through in a request body, and what it sets itself (R10): no prompt
-//! cache within a tag, no fields that steer Lemonade's engines, and on the Responses API nothing
-//! that reaches a stored conversation.
+//! What the gateway lets through in a request body, and what it sets itself (R10): no fields that
+//! steer Lemonade's engines or their prompt cache, and on the Responses API nothing that reaches a
+//! stored conversation.
 //!
 //! A body is never built into a tree: its top-level fields stay the raw JSON they came in, and
 //! the Responses API's input items are checked one at a time, so a body takes about its own size
@@ -25,8 +25,15 @@ pub enum Route {
 }
 
 /// Fields the operator owns: a request naming one is refused, so a client can't steer the engine's
-/// slots, context, or launch arguments.
-const OPERATOR_FIELDS: [&str; 4] = ["id_slot", "ctx_size", "n_ctx", "lora"];
+/// slots, prompt cache, context, or launch arguments.
+const OPERATOR_FIELDS: [&str; 6] = [
+    "id_slot",
+    "cache_prompt",
+    "n_cache_reuse",
+    "ctx_size",
+    "n_ctx",
+    "lora",
+];
 
 /// Responses API fields that reach a stored response or conversation.
 const STATEFUL_FIELDS: [&str; 2] = ["previous_response_id", "conversation"];
@@ -239,17 +246,14 @@ fn object(fields: &[(String, &RawValue)], replaced: &[&str], extra: &[(&str, Val
 }
 
 impl Checked<'_> {
-    /// The body to send the engine: `model` set to the engine's name in Lemonade, no prompt
-    /// cache, and on the Responses API nothing stored.
+    /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
+    /// Responses API nothing stored.
     pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
-        let mut extra = vec![
-            ("model", Value::String(engine_model.to_owned())),
-            ("cache_prompt", Value::Bool(false)),
-        ];
+        let mut extra = vec![("model", Value::String(engine_model.to_owned()))];
         if self.route == Route::Responses {
             extra.push(("store", Value::Bool(false)));
         }
-        object(&self.fields, &["model", "cache_prompt", "store"], &extra)
+        object(&self.fields, &["model", "store"], &extra)
     }
 }
 
@@ -285,8 +289,8 @@ mod tests {
     }
 
     #[test]
-    fn chat_gets_the_cache_off_even_when_the_client_asks_for_it() {
-        let body = json!({"model": "Qwen3-0.6B", "messages": [], "cache_prompt": true});
+    fn chat_goes_to_the_engine_as_it_came_but_for_the_model() {
+        let body = json!({"model": "Qwen3-0.6B", "messages": [], "temperature": 0});
         assert_eq!(
             check(Route::ChatCompletions, body.to_string().as_bytes())
                 .unwrap()
@@ -295,25 +299,34 @@ mod tests {
         );
         assert_eq!(
             sent(Route::ChatCompletions, &body),
-            json!({"model": "user.engine", "messages": [], "cache_prompt": false})
+            json!({"model": "user.engine", "messages": [], "temperature": 0})
         );
     }
 
     #[test]
-    fn responses_are_never_stored_and_get_the_cache_off() {
+    fn responses_are_never_stored() {
         let sent = sent(
             Route::Responses,
             &json!({"model": "m", "input": "hi", "store": true}),
         );
-        assert_eq!(sent["store"], json!(false));
-        assert_eq!(sent["cache_prompt"], json!(false));
-        assert_eq!(sent["input"], json!("hi"));
+        assert_eq!(
+            sent,
+            json!({"model": "user.engine", "input": "hi", "store": false})
+        );
     }
 
     #[test]
     fn operator_fields_are_refused_on_both_routes() {
         for route in [Route::ChatCompletions, Route::Responses] {
-            for field in ["id_slot", "ctx_size", "n_ctx", "lora", "llamacpp_args"] {
+            for field in [
+                "id_slot",
+                "cache_prompt",
+                "n_cache_reuse",
+                "ctx_size",
+                "n_ctx",
+                "lora",
+                "llamacpp_args",
+            ] {
                 let body = format!(r#"{{"model": "m", "input": "hi", "{field}": 1}}"#);
                 assert_eq!(refused(route, &body), "operator_field", "{field}");
             }
@@ -359,7 +372,7 @@ mod tests {
         assert_eq!(
             refused(
                 Route::ChatCompletions,
-                r#"{"model": "m", "cache_prompt": false, "cache_prompt": true}"#
+                r#"{"model": "m", "temperature": 0, "temperature": 1}"#
             ),
             "duplicate_field"
         );

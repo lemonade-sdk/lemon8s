@@ -298,35 +298,38 @@ def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, 
     assert "lemon8s-label" not in headers, headers
 
 
-def test_the_prompt_cache_stays_off_whatever_the_client_asks(gateway, model, keys):
-    prompt = {"model": model, **ANSWER, "cache_prompt": True}
-    for _ in range(2):
-        status, chat, _ = gateway.call(
-            "/v1/chat/completions", prompt, key=keys["finance"]
-        )
-        assert status == 200, chat
-    assert chat["usage"]["prompt_tokens_details"]["cached_tokens"] == 0, chat
-    assert chat["timings"]["cache_n"] == 0, chat
-
-
-def test_the_prompt_cache_stays_off_on_the_responses_api_too(gateway, model, keys):
+def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
+    gateway, model, keys
+):
+    filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = {
         "model": model,
-        "input": ANSWER["messages"][0]["content"],
-        "max_output_tokens": 32,
-        "reasoning": {"effort": "none"},
-        "cache_prompt": True,
+        "messages": [
+            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
+        ],
+        "max_tokens": 4,
+        "enable_thinking": False,
     }
-    for _ in range(2):
-        status, response, _ = gateway.call("/v1/responses", prompt, key=keys["finance"])
-        assert status == 200, response
-    assert response["usage"]["input_tokens_details"]["cached_tokens"] == 0, response
+    answers = []
+    for key in ["finance", "finance", "finance_legal"]:
+        status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
+        assert status == 200, chat
+        answers.append(chat["usage"])
+    _, again, other_label = answers
+    # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
+    assert (
+        again["prompt_tokens_details"]["cached_tokens"] == again["prompt_tokens"] - 1
+    ), again
+    assert other_label["prompt_tokens_details"]["cached_tokens"] == 0, other_label
 
 
 @pytest.mark.parametrize(
     ("path", "field", "value", "code"),
     [
         ("/v1/chat/completions", "id_slot", 0, "operator_field"),
+        ("/v1/chat/completions", "cache_prompt", True, "operator_field"),
+        ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
+        ("/v1/responses", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
         ("/v1/responses", "previous_response_id", "resp_1", "stored_state"),
         ("/v1/responses", "conversation", "conv_1", "stored_state"),
