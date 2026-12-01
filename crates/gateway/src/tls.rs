@@ -104,6 +104,6 @@ mod tests {
         let refused = load(&certificate, &key);
         std::fs::remove_file(&key).unwrap();
         let error = refused.err().unwrap();
-        assert!(error.contains("KeyMismatch"), "{error}");
+        assert!(error.contains("KeyMismatch"));
     }
 }
