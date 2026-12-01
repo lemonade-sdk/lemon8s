@@ -5,6 +5,11 @@
 {{- end }}
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
+{{- /* A memory request keeps Lemonade from being the first pod a node short of memory evicts. */}}
+{{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- if not (hasKey $requests "memory") }}
+{{- $_ := set $requests "memory" (printf "%dMi" (add 512 (mul (len (.Values.engines | default list)) .Values.engineMemoryMiB))) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,6 +46,9 @@ spec:
         {{- end }}
         seccompProfile:
           type: RuntimeDefault
+      {{- if and .Values.gateway.image .Values.priority }}
+      priorityClassName: {{ include "lemon8s.priorityClass" . }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -140,17 +148,13 @@ spec:
             periodSeconds: 1
           securityContext:
             {{- include "lemon8s.containerSecurityContext" . | nindent 12 }}
-          {{- if or $limits (.Values.resources).requests }}
           resources:
-            {{- with (.Values.resources).requests }}
             requests:
-              {{- toYaml . | nindent 14 }}
-            {{- end }}
+              {{- toYaml $requests | nindent 14 }}
             {{- with $limits }}
             limits:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-          {{- end }}
           volumeMounts:
             {{- include "lemon8s.volumeMounts" . | nindent 12 }}
       volumes:

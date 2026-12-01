@@ -51,8 +51,11 @@ tests:
         amd.com/gpu: 0
       deviceGroups: null
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 512Mi
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
@@ -99,8 +102,11 @@ tests:
       deviceGroups: null
       backend: cpu
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              memory: 512Mi
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
@@ -267,3 +273,27 @@ tests:
                 - {key: kubernetes.io/arch, operator: In, values: [amd64]}
               matchFields:
                 - {key: metadata.name, operator: In, values: [node-a]}
+
+  - it: requests memory for each engine, so it isn't the first pod a node short of memory evicts
+    template: deployment.yaml
+    set:
+      node: node-a
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      engines:
+        - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
+        - {name: legal, model: Qwen3-0.6B, tags: [legal], ctxSize: 8192}
+      gateway.image: lemon8s-gateway:test
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 2560Mi
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: lemon8s-lemonade-lemonade

@@ -23,6 +23,16 @@ models: []
 #     ctxSize: 8192
 engines: []
 
+# Memory each engine's process takes on the host, beyond what the GPU holds, in MiB. Lemonade
+# requests 512 MiB plus this much per engine, unless resources.requests.memory is set, so a node
+# short of memory evicts it after pods that request none.
+engineMemoryMiB: 1024
+
+# With the gateway, the priority of its pod and Lemonade's, in a PriorityClass the chart makes
+# with its cluster-scoped objects: a node short of memory evicts ordinary pods first. It never
+# preempts running pods. 0: none.
+priority: 100000
+
 # The Node Lemonade runs on, from `kubectl get nodes`, where each engine is placed. Required
 # with engines.
 node: ""
@@ -30,12 +40,14 @@ node: ""
 gateway:
   # The gateway's image, built from crates/Dockerfile.
   image: ""
-  # Its memory limit bounds what many large requests at once can take.
+  # Requests equal to limits make it Guaranteed, so the kernel kills other pods before it when
+  # memory runs out; the memory limit bounds what many large requests at once can take.
   resources:
     requests:
-      cpu: 100m
-      memory: 128Mi
+      cpu: "1"
+      memory: 1Gi
     limits:
+      cpu: "1"
       memory: 1Gi
   # How long a streamed answer may be silent before it ends as cut off. Lemonade sends a comment
   # every second while it works, prefill included.

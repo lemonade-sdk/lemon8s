@@ -125,3 +125,7 @@ makes a new engine, and data of one label never reaches an engine that held anot
 {{- define "lemon8s.tlsSecret" -}}
 {{- ternary .Values.tls.existingSecret (printf "%s-gateway-tls" .Release.Name) (eq (include "lemon8s.tlsSource" .) "existing") }}
 {{- end }}
+
+{{- define "lemon8s.priorityClass" -}}
+{{- printf "lemon8s-%s-%s" .Release.Namespace .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
