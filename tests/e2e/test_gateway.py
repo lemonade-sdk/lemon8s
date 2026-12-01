@@ -1,5 +1,6 @@
 """The gateway: a key per person, an engine per label, and the fields it owns."""
 
+import concurrent.futures
 import email.message
 import json
 import os
@@ -97,7 +98,7 @@ def label(headers: dict | email.message.Message) -> dict:
 
 def stream(
     gateway: Lemonade, body: dict, key: str
-) -> tuple[email.message.Message, list[bytes], float]:
+) -> tuple[email.message.Message, list[bytes], float, float]:
     """Streams one chat answer.
 
     Args:
@@ -106,8 +107,8 @@ def stream(
         key: The key to send.
 
     Returns:
-        The response headers, every `data:` event to the end, and the seconds to the first
-        event with content.
+        The response headers, every `data:` event to the end, and the monotonic times of the
+        first event with content and of the end.
     """
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     started = time.monotonic()
@@ -131,8 +132,8 @@ def stream(
                 )
             )
             if first_content is None and text:
-                first_content = time.monotonic() - started
-    return headers, events, first_content or 0.0
+                first_content = time.monotonic()
+    return headers, events, first_content or started, time.monotonic()
 
 
 def responses_text(response: dict) -> str:
@@ -160,7 +161,7 @@ def test_a_key_gets_an_answer_on_its_label(gateway, model, keys):
 
 
 def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
-    headers, events, _ = stream(gateway, {"model": model, **ANSWER}, keys["finance"])
+    headers, events, _, _ = stream(gateway, {"model": model, **ANSWER}, keys["finance"])
     assert headers["Content-Type"].startswith("text/event-stream")
     assert label(headers)["confidentiality"] == ["finance"]
     assert events[-1] == b"[DONE]", events
@@ -206,9 +207,47 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
         "max_tokens": 4,
         "enable_thinking": False,
     }
-    _, events, first_content = stream(gateway, body, keys["finance"])
+    started = time.monotonic()
+    _, events, first_content, _ = stream(gateway, body, keys["finance"])
     assert events[-1] == b"[DONE]", events[-3:]
-    assert first_content > float(idle), (first_content, idle)
+    assert first_content - started > float(idle), (first_content - started, idle)
+
+
+def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
+    gateway, model, keys
+):
+    parallel = int(
+        kubectl(
+            "get",
+            "deploy/lemonade-gateway",
+            "-o",
+            "jsonpath={.spec.template.spec.containers[0].env"
+            '[?(@.name=="LEMON8S_ENGINE_PARALLEL")].value}',
+        )
+    )
+    bodies = [
+        {
+            "model": model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": f"Count from {i} to 500, one number a line.",
+                }
+            ],
+            "max_tokens": 64,
+            "temperature": 0,
+            "enable_thinking": False,
+        }
+        for i in range(parallel)
+    ]
+    with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
+        answers = list(
+            pool.map(lambda body: stream(gateway, body, keys["finance"]), bodies)
+        )
+    firsts = [first for _, _, first, _ in answers]
+    ends = [end for _, _, _, end in answers]
+    # One slot at a time, every answer but the first would start only after another ended.
+    assert max(firsts) < min(ends), (firsts, ends)
 
 
 def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):

@@ -133,14 +133,14 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
        ctxSize: 8192
    ```
 
-   Each engine is a full copy of its model in the GPU's memory, at its fixed context. On a Strix Halo, which has 62.5 GiB for the GPU:
+   Each engine is a full copy of its model in the GPU's memory, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens: the gateway sends an engine that many requests at a time, and its llama-server works on all of them together. On a Strix Halo, which has 62.5 GiB for the GPU, at a `ctxSize` of 8,192:
 
-   | Model, at an 8,192-token context | Memory per engine | Engines that fit |
-   | --- | --- | --- |
-   | Qwen3-4B-Instruct-2507, Q4_K_M | about 3.9 GiB | about 15 |
-   | Qwen3-30B-A3B-Instruct-2507, Q4_K_M | about 18.3 GiB | 3 |
+   | Model | With one request's context, measured | KV cache for each further request, at f16 | Memory per engine, 4 requests at once | Engines that fit |
+   | --- | --- | --- | --- | --- |
+   | Qwen3-4B-Instruct-2507, Q4_K_M | about 3.9 GiB | about 1.1 GiB | about 7.3 GiB | about 8 |
+   | Qwen3-30B-A3B-Instruct-2507, Q4_K_M | about 18.3 GiB | about 0.75 GiB | about 20.6 GiB | 3 |
 
-   An engine past that still loads, but into the host's memory, and decodes about 45% slower. To change a model's files, give it a new name, as [Declare models](#declare-models) says, and point every engine on it at the new name.
+   The KV cache is computed from each model's layers and KV heads; set `engineParallel` lower to fit more engines, at the cost of requests waiting at the gateway. An engine past that still loads, but into the host's memory, and decodes about 45% slower. To change a model's files, give it a new name, as [Declare models](#declare-models) says, and point every engine on it at the new name.
 
    An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new engine, under a new name: the upgrade deletes the old ModelDeployment and restarts Lemonade, which ends the old engine's process and its cache, so no engine ever holds data of two labels. The old registration stays on the volume, unused, until `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<its name>`.
 
@@ -204,7 +204,7 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
 
    They ask for a model by its name in `models`. The gateway serves `/v1/chat/completions`, `/v1/responses`, and `/v1/models`, which lists only the models an engine serves for their key's tags. Every answer carries a `Lemon8s-Label` header, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, refusals included, once the gateway knows the key's session; answers to a missing or invalid key, and to paths it doesn't serve, carry none. It's version 1 of lemon8s's label, which the chart's [label.schema.json](../../deploy/chart/lemon8s/label.schema.json) describes: `confidentiality` lists the tags of data the answer holds, in ascending order, and an empty list is public data; `integrity` is always `untrusted`, since a model's output can be steered by what went into it. An answer that isn't streamed names the model as they asked for it; a streamed one names the engine's model in Lemonade, until a later release.
 
-The gateway turns prompt caching off on every request, so people with the same tags can't tell from timing what each other asked; each turn processes the whole conversation again. It refuses fields that steer the engine, such as `id_slot` or `ctx_size`, and, on the Responses API, references to stored responses or items. The gateway sends each engine four requests at once and holds 32 more for up to 30 seconds; past that, it answers 429 with `Retry-After`. It holds at most 128 MiB of request bodies at once, counting each twice, as read and as sent on, and never parses one into more, and a stream silent for `gateway.idleTimeoutSeconds`, 60 by default, ends as cut off; Lemonade sends a comment every second while it works, prefill included. Before it checks a key, the gateway gives a client 10 seconds to send a request's headers, lets one address hold at most `gateway.connectionsPerSource` of its 512 connections, 64 by default, and closes the connection after refusing a missing or invalid key. Behind a LoadBalancer that rewrites clients' addresses, they all count as one; set the Service's `externalTrafficPolicy` to `Local` where your distribution supports it.
+The gateway turns prompt caching off on every request, so people with the same tags can't tell from timing what each other asked; each turn processes the whole conversation again. It refuses fields that steer the engine, such as `id_slot` or `ctx_size`, and, on the Responses API, references to stored responses or items. The gateway sends each engine `engineParallel` requests at once and holds 32 more for up to 30 seconds; past that, it answers 429 with `Retry-After`. It holds at most 128 MiB of request bodies at once, counting each twice, as read and as sent on, and never parses one into more, and a stream silent for `gateway.idleTimeoutSeconds`, 60 by default, ends as cut off; Lemonade sends a comment every second while it works, prefill included. Before it checks a key, the gateway gives a client 10 seconds to send a request's headers, lets one address hold at most `gateway.connectionsPerSource` of its 512 connections, 64 by default, and closes the connection after refusing a missing or invalid key. Behind a LoadBalancer that rewrites clients' addresses, they all count as one; set the Service's `externalTrafficPolicy` to `Local` where your distribution supports it.
 
 The gateway refuses new requests at once when any of these happens, but doesn't yet end an answer already streaming, which runs to its end however long that takes: the key is closed or expires; its User is deleted, or their clearance stops covering the key's tags; the engine's label changes; the engine's ModelDeployment, its Model, or its Node is deleted or created again; or one of control's watches fails for more than 80 seconds. An answer that isn't streamed is withheld if any of these happens before it's done. A later release ends streaming answers too.
 
@@ -290,7 +290,7 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model for the key's exact tags, or the key's tags now exceed the User's clearance; add an engine, or issue a key with the right tags |
 | 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields` | Fix the field the message names; a body has each field once, and at most 128 |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429 | `engine_busy` | The engine has 36 requests in hand, or one waited 30 seconds; retry after the `Retry-After` seconds |
+| 429 | `engine_busy` | The engine has `engineParallel` requests running and 32 waiting, or one waited 30 seconds; retry after the `Retry-After` seconds |
 | 503 | `gateway_busy` | The gateway is reading 128 MiB of request bodies at once; retry shortly |
 | 502, 504 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung; `kubectl -n lemonade logs deploy/lemonade` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key or didn't know the engine: restart the gateway after replacing Lemonade's keys, and check `kubectl -n lemonade logs deploy/lemonade-gateway` |

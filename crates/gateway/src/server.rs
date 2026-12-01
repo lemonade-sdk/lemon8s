@@ -40,8 +40,7 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Lemonade sends the headers of an answer that isn't streamed only once it's done.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
-/// Answers an engine works on at once, and how many more may wait, until P5c's queue.
-const ENGINE_CONCURRENCY: usize = 4;
+/// Requests that may wait for an engine, beyond those it works on, until P5c's queue.
 const ENGINE_WAITING: usize = 32;
 
 /// Told once whether an engine's answer was whole.
@@ -58,6 +57,8 @@ pub struct Gateway {
     body_budget_size: u32,
     /// How long a streamed answer may be silent before it ends as not whole.
     idle_timeout: Duration,
+    /// Requests each engine works on at once: its llama-server's slots, which the chart sets.
+    engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,
 }
@@ -136,6 +137,7 @@ impl Gateway {
         engine_url: Box<dyn Fn(&str) -> String + Send + Sync>,
         body_budget: u32,
         idle_timeout: Duration,
+        engine_parallel: usize,
     ) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
@@ -147,6 +149,7 @@ impl Gateway {
             body_budget: Arc::new(Semaphore::new(body_budget as usize)),
             body_budget_size: body_budget,
             idle_timeout,
+            engine_parallel,
             client: Client::builder(TokioExecutor::new()).build(connector),
             engines: Mutex::default(),
         }
@@ -346,8 +349,8 @@ impl Gateway {
             .entry(candidate.deployment.clone())
             .or_insert_with(|| {
                 (
-                    Arc::new(Semaphore::new(ENGINE_CONCURRENCY + ENGINE_WAITING)),
-                    Arc::new(Semaphore::new(ENGINE_CONCURRENCY)),
+                    Arc::new(Semaphore::new(self.engine_parallel + ENGINE_WAITING)),
+                    Arc::new(Semaphore::new(self.engine_parallel)),
                 )
             })
             .clone();
@@ -593,6 +596,7 @@ mod tests {
     const KEY: &str = "l8s-test";
     const IDLE: Duration = Duration::from_secs(60);
     const ROOMY: u32 = 1 << 30;
+    const PARALLEL: usize = 4;
 
     fn tracked<B>(inner: B) -> (Tracked<B>, Arc<StdMutex<Vec<bool>>>) {
         let ends = Arc::new(StdMutex::new(Vec::new()));
@@ -776,6 +780,7 @@ mod tests {
             Box::new(move |_| format!("http://{address}")),
             ROOMY,
             IDLE,
+            PARALLEL,
         ));
         let request = Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {KEY}"))
@@ -807,6 +812,7 @@ mod tests {
             Box::new(move |_| format!("http://{address}")),
             ROOMY,
             IDLE,
+            PARALLEL,
         ));
         let request = Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {KEY}"))
@@ -845,6 +851,7 @@ mod tests {
             Box::new(|_| String::new()),
             ROOMY,
             IDLE,
+            PARALLEL,
         ));
         let call = |path: &str, key: &str, body: &'static str| {
             Request::post(path)
@@ -888,6 +895,7 @@ mod tests {
             Box::new(|_| String::new()),
             ROOMY,
             IDLE,
+            PARALLEL,
         ));
         let never_ends = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
         let request = Request::post("/v1/chat/completions")
@@ -915,6 +923,7 @@ mod tests {
             Box::new(|_| String::new()),
             128,
             IDLE,
+            PARALLEL,
         ));
         let request = |length: usize, polled: Arc<AtomicBool>| {
             let body = StreamBody::new(stream::poll_fn(move |_| {

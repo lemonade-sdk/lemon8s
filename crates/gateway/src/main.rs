@@ -51,6 +51,9 @@ const LEMONADE_PORT: u16 = 13305;
 const MAX_CONNECTIONS: usize = 512;
 /// Connections one address may hold, before any key is checked, unless the chart sets another.
 const CONNECTIONS_PER_SOURCE: usize = 64;
+/// Requests each engine works on at once, unless the chart sets another: Lemonade's llama-server
+/// has as many slots.
+const ENGINE_PARALLEL: usize = 4;
 /// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
 /// twice, as read and as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
@@ -105,25 +108,27 @@ fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Output 
     ended
 }
 
+/// A setting the chart passes in the environment, or `default` without one.
+fn setting<T>(name: &str, default: Option<T>) -> Result<T, String>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    match std::env::var(name) {
+        Ok(text) => text.parse().map_err(|e| format!("{name}: {e}")),
+        Err(_) => default.ok_or_else(|| format!("{name} is unset")),
+    }
+}
+
 async fn run() -> Result<(), String> {
-    let lemonade_key =
-        std::env::var("LEMONADE_API_KEY").map_err(|_| "LEMONADE_API_KEY is unset".to_owned())?;
-    let max_days: u64 = std::env::var("LEMON8S_MAX_SESSION_DAYS")
-        .map_err(|_| "LEMON8S_MAX_SESSION_DAYS is unset".to_owned())?
-        .parse()
-        .map_err(|e| format!("LEMON8S_MAX_SESSION_DAYS: {e}"))?;
-    let idle_seconds: u64 = match std::env::var("LEMON8S_IDLE_TIMEOUT_SECONDS") {
-        Ok(text) => text
-            .parse()
-            .map_err(|e| format!("LEMON8S_IDLE_TIMEOUT_SECONDS: {e}"))?,
-        Err(_) => IDLE_TIMEOUT_SECONDS,
-    };
-    let per_source: usize = match std::env::var("LEMON8S_CONNECTIONS_PER_SOURCE") {
-        Ok(text) => text
-            .parse()
-            .map_err(|e| format!("LEMON8S_CONNECTIONS_PER_SOURCE: {e}"))?,
-        Err(_) => CONNECTIONS_PER_SOURCE,
-    };
+    let lemonade_key: String = setting("LEMONADE_API_KEY", None)?;
+    let max_days: u64 = setting("LEMON8S_MAX_SESSION_DAYS", None)?;
+    let idle_seconds: u64 = setting("LEMON8S_IDLE_TIMEOUT_SECONDS", Some(IDLE_TIMEOUT_SECONDS))?;
+    let per_source: usize = setting(
+        "LEMON8S_CONNECTIONS_PER_SOURCE",
+        Some(CONNECTIONS_PER_SOURCE),
+    )?;
+    let engine_parallel: usize = setting("LEMON8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?;
     let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
@@ -140,6 +145,7 @@ async fn run() -> Result<(), String> {
         Box::new(move |service| format!("http://{service}.{namespace}.svc:{LEMONADE_PORT}")),
         BODY_BUDGET,
         Duration::from_secs(idle_seconds),
+        engine_parallel,
     ));
     tokio::spawn(certificate.watch());
     let listener = TcpListener::bind(LISTEN)

@@ -109,6 +109,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: LEMON8S_CONNECTIONS_PER_SOURCE, value: "64"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: LEMON8S_ENGINE_PARALLEL, value: "4"}
 
   - it: lets the gateway reach only DNS, Lemonade, and the API server
     template: networkpolicy.yaml
@@ -311,7 +314,7 @@ tests:
           path: spec.name
           value: Qwen3-0.6B
 
-  - it: registers each engine in Lemonade under its own name, with its context
+  - it: registers each engine in Lemonade under its own name, with a slot of its context for each request the gateway sends at once
     template: configmap.yaml
     asserts:
       - matchRegex:
@@ -319,10 +322,29 @@ tests:
           pattern: '"model_name": "user.lemonade-finance-legal-e0c1d948"'
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"ctx_size": 4096'
+          pattern: '"ctx_size": 16384'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "--parallel 4"'
       - matchRegex:
           path: data["defaults.json"]
           pattern: '"max_loaded_models": 2'
+
+  - it: refuses a model whose own arguments set the engines' slots
+    template: configmap.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_args: "-np 2"}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llamacpp's slots; set engineParallel instead"
 
   - it: refuses engines without the Node they run on
     template: engines.yaml

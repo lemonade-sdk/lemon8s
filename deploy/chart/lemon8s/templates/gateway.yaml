@@ -88,6 +88,8 @@ spec:
               value: {{ .Values.gateway.idleTimeoutSeconds | quote }}
             - name: LEMON8S_CONNECTIONS_PER_SOURCE
               value: {{ .Values.gateway.connectionsPerSource | quote }}
+            - name: LEMON8S_ENGINE_PARALLEL
+              value: {{ .Values.engineParallel | quote }}
             - name: LEMONADE_API_KEY
               valueFrom:
                 secretKeyRef:

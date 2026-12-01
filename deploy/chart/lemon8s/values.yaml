@@ -23,6 +23,11 @@ models: []
 #     ctxSize: 8192
 engines: []
 
+# Requests each engine works on at once: the gateway sends each engine this many, and its
+# llama-server gets as many slots, each with the engine's ctxSize of context, so the KV cache of
+# every engine is this many times its ctxSize.
+engineParallel: 4
+
 # Memory each engine's process takes on the host, beyond what the GPU holds, in MiB. Lemonade
 # requests 512 MiB plus this much per engine, unless resources.requests.memory is set, so a node
 # short of memory evicts it after pods that request none.
