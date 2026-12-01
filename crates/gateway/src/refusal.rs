@@ -35,10 +35,20 @@ impl From<ErrorReply> for Refusal {
     fn from(reply: ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
         let unauthenticated = reply.code == ErrorCode::InvalidApiKey
-            || matches!(reply.denial, Some(Denial::ExpiryBeyondMaximum { .. }));
+            || matches!(
+                reply.denial,
+                Some(
+                    Denial::ExpiryBeyondMaximum { .. }
+                        | Denial::SessionClosed
+                        | Denial::UserRevoked
+                )
+            );
         if unauthenticated {
             tracing::info!(reason = reason.unwrap_or("unknown_key"), "refused a key");
             return Self::invalid_key();
+        }
+        if matches!(reply.denial, Some(Denial::WatchFailing)) {
+            return Self::from(ErrorReply::from(ErrorCode::Unavailable));
         }
         match reply.code {
             ErrorCode::Denied => Self::new(
@@ -102,6 +112,8 @@ mod tests {
             ErrorReply::from(Denial::ExpiryBeyondMaximum {
                 latest: "2026-12-30T00:00:00Z".to_owned(),
             }),
+            ErrorReply::from(Denial::SessionClosed),
+            ErrorReply::from(Denial::UserRevoked),
         ] {
             assert_eq!(Refusal::from(reply), Refusal::invalid_key());
         }

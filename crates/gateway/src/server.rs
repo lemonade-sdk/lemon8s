@@ -82,11 +82,12 @@ struct Opened {
 }
 
 impl Opened {
-    fn complete(mut self) {
+    /// Ends the request, and refuses if its session may no longer use what it ran on.
+    fn complete(mut self) -> Result<(), Refusal> {
         self.open = false;
-        if let Err(reply) = self.control.complete_request(&self.key, self.request) {
-            tracing::debug!(code = ?reply.code, "a completed request was already ended");
-        }
+        self.control
+            .complete_request(&self.key, self.request)
+            .map_err(Refusal::from)
     }
 }
 
@@ -431,8 +432,14 @@ impl Gateway {
         let mut out = if streamed {
             let end: End = Box::new(move |whole| {
                 let _held = (admitted, running);
-                if whole && succeeded {
-                    guard.complete();
+                if whole
+                    && succeeded
+                    && let Err(refusal) = guard.complete()
+                {
+                    tracing::debug!(
+                        code = refusal.code,
+                        "a streamed answer ended after its request no longer passed"
+                    );
                 }
             });
             Response::new(Tracked::new(incoming, end, self.idle_timeout).boxed())
@@ -458,10 +465,11 @@ impl Gateway {
                 }
                 _ => answer,
             };
-            if succeeded {
-                guard.complete();
-            }
             drop((admitted, running));
+            // Nothing is sent yet, so an answer whose request no longer passes is withheld.
+            if succeeded {
+                guard.complete()?;
+            }
             Response::new(Full::new(answer).map_err(|never| match never {}).boxed())
         };
         *out.status_mut() = parts.status;
@@ -579,6 +587,7 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use policy::Denial;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
 
@@ -630,7 +639,7 @@ mod tests {
     /// Control with caches as its watches fill them: ana, cleared for finance, holds a finance
     /// session under `KEY`, and engine-finance serves model Qwen3-0.6B to finance, ready behind
     /// Service lemonade-lemonade on node-a.
-    fn control() -> Control {
+    fn control() -> (Control, Writer<Session>) {
         let (users, mut users_writer) = reflector::store();
         let (sessions, mut sessions_writer) = reflector::store();
         let (models, mut models_writer) = reflector::store();
@@ -666,7 +675,7 @@ mod tests {
         control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
         control.observe::<Node>(&Ok(watcher::Event::InitDone));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        control
+        (control, sessions_writer)
     }
 
     fn objects() -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
@@ -760,7 +769,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_whose_client_leaves_before_the_engine_answers_is_ended() {
-        let control = control();
+        let (control, _sessions) = control();
         let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = engine.local_addr().unwrap();
         let gateway = Arc::new(Gateway::new(
@@ -790,9 +799,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_whose_request_no_longer_passes_at_its_end_is_withheld() {
+        let (control, mut sessions) = control();
+        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = engine.local_addr().unwrap();
+        let gateway = Arc::new(Gateway::new(
+            control,
+            "lemonade-key".to_owned(),
+            Box::new(move |_| format!("http://{address}")),
+            ROOMY,
+            IDLE,
+        ));
+        let request = Request::post("/v1/chat/completions")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "messages": []}"#,
+            )))
+            .unwrap();
+        let call = tokio::spawn(gateway.handle(request));
+        let (mut socket, _) = engine.accept().await.unwrap();
+        let mut received = [0u8; 4096];
+        assert!(socket.read(&mut received).await.unwrap() > 0);
+        sessions.apply_watcher_event(&watcher::Event::Delete(objects().1));
+        let answer =
+            r#"{"model": "user.engine-finance", "choices": [{"message": {"content": "42"}}]}"#;
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8_lossy(&body).contains("42"), "{body:?}");
+    }
+
+    #[tokio::test]
     async fn an_unknown_key_is_refused_before_its_body_is_read() {
         let gateway = Arc::new(Gateway::new(
-            control(),
+            control().0,
             "lemonade-key".to_owned(),
             Box::new(|_| String::new()),
             ROOMY,
@@ -818,7 +868,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read() {
         let gateway = Arc::new(Gateway::new(
-            control(),
+            control().0,
             "lemonade-key".to_owned(),
             Box::new(|_| String::new()),
             64,
@@ -867,7 +917,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let control = runtime.block_on(async { control() });
+        let (control, _sessions) = runtime.block_on(async { control() });
         let opened = control
             .open_request(&KeyHash::of(KEY), Some(&Name::new("Qwen3-0.6B").unwrap()))
             .unwrap();
