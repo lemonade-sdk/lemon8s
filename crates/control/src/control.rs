@@ -402,10 +402,11 @@ impl Control {
             .filter(|e| e.conditions.as_ref().and_then(|c| c.ready) == Some(true))
             .map(|e| e.node_name.as_deref())
             .collect();
-        if ready_on.contains(&Some(spec.node.as_str())) {
-            Ok(())
-        } else if ready_on.is_empty() {
+        // The gateway reaches the Service, which balances over every ready endpoint.
+        if ready_on.is_empty() {
             Err(Unready::EndpointNotReady { service })
+        } else if ready_on.iter().all(|on| *on == Some(spec.node.as_str())) {
+            Ok(())
         } else {
             Err(Unready::EndpointOnOtherNode { service })
         }
@@ -490,7 +491,7 @@ impl Control {
             Err(Unready::EndpointOnOtherNode { service }) => (
                 false,
                 "EndpointOnOtherNode",
-                format!("Service {service} has ready endpoints only on Nodes other than {node}"),
+                format!("Service {service} has ready endpoints on Nodes other than {node}"),
             ),
         };
         [
