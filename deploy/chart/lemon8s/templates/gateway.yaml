@@ -83,6 +83,8 @@ spec:
               value: {{ .Values.sessions.maxLifetimeDays | quote }}
             - name: LEMON8S_IDLE_TIMEOUT_SECONDS
               value: {{ .Values.gateway.idleTimeoutSeconds | quote }}
+            - name: LEMON8S_CONNECTIONS_PER_SOURCE
+              value: {{ .Values.gateway.connectionsPerSource | quote }}
             - name: LEMONADE_API_KEY
               valueFrom:
                 secretKeyRef:

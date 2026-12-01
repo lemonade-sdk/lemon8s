@@ -40,6 +40,10 @@ gateway:
   # How long a streamed answer may be silent before it ends as cut off. Lemonade sends a comment
   # every second while it works, prefill included.
   idleTimeoutSeconds: 60
+  # Connections one address may hold at once, of the gateway's 512, before any key is checked.
+  # With a LoadBalancer that rewrites clients' addresses, every client shares one; set the Service's
+  # externalTrafficPolicy to Local where the distribution supports it.
+  connectionsPerSource: 64
   # The API server's addresses and ports, which the gateway's NetworkPolicy lets it reach. Empty:
   # read at install from the default namespace's kubernetes EndpointSlice; set both where Helm
   # can't read it, as with helm template or a namespace admin.

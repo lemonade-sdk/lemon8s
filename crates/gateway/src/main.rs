@@ -18,6 +18,7 @@ mod fields;
 mod label;
 mod refusal;
 mod server;
+mod sources;
 mod tls;
 
 use std::future::Future;
@@ -40,6 +41,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
 
 use crate::server::Gateway;
+use crate::sources::Sources;
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 const CERTIFICATE: &str = "/etc/lemon8s/tls/tls.crt";
@@ -47,14 +49,17 @@ const KEY: &str = "/etc/lemon8s/tls/tls.key";
 /// Lemonade's port, which the chart's engine Service exposes.
 const LEMONADE_PORT: u16 = 13305;
 const MAX_CONNECTIONS: usize = 512;
-/// Bytes of request bodies held at once, well under the gateway's memory limit, since a parsed
-/// body takes a few times its size.
+/// Connections one address may hold, before any key is checked, unless the chart sets another.
+const CONNECTIONS_PER_SOURCE: usize = 64;
+/// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
+/// twice, as read and as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
 /// Lemonade sends `: ping` every second while a stream is open, prefill included, so a minute of
 /// silence means it's gone.
 const IDLE_TIMEOUT_SECONDS: u64 = 60;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+/// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long answers in flight get to finish after Kubernetes asks the gateway to stop.
 const DRAIN: Duration = Duration::from_secs(25);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
@@ -113,6 +118,12 @@ async fn run() -> Result<(), String> {
             .map_err(|e| format!("LEMON8S_IDLE_TIMEOUT_SECONDS: {e}"))?,
         Err(_) => IDLE_TIMEOUT_SECONDS,
     };
+    let per_source: usize = match std::env::var("LEMON8S_CONNECTIONS_PER_SOURCE") {
+        Ok(text) => text
+            .parse()
+            .map_err(|e| format!("LEMON8S_CONNECTIONS_PER_SOURCE: {e}"))?,
+        Err(_) => CONNECTIONS_PER_SOURCE,
+    };
     let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
@@ -138,6 +149,7 @@ async fn run() -> Result<(), String> {
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let graceful = GracefulShutdown::new();
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let sources = Sources::new(per_source);
     loop {
         let accepted = async {
             let permit = connections.clone().acquire_owned().await;
@@ -145,8 +157,12 @@ async fn run() -> Result<(), String> {
         };
         tokio::select! {
             (permit, accepted) = accepted => {
-                let (Ok(permit), Ok((stream, _))) = (permit, accepted) else {
+                let (Ok(permit), Ok((stream, peer))) = (permit, accepted) else {
                     tokio::time::sleep(ACCEPT_RETRY).await;
+                    continue;
+                };
+                let Some(admitted) = sources.admit(peer.ip()) else {
+                    tracing::debug!(source = %peer.ip(), "closed a connection past its source's share");
                     continue;
                 };
                 if let Err(error) = stream.set_nodelay(true) {
@@ -156,7 +172,7 @@ async fn run() -> Result<(), String> {
                 let gateway = gateway.clone();
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
-                    let _permit = permit;
+                    let _held = (permit, admitted);
                     let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
                         return;
                     };

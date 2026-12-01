@@ -106,6 +106,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: LEMON8S_IDLE_TIMEOUT_SECONDS, value: "60"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: LEMON8S_CONNECTIONS_PER_SOURCE, value: "64"}
 
   - it: lets the gateway reach only DNS, Lemonade, and the API server
     template: networkpolicy.yaml

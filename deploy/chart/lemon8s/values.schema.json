@@ -120,6 +120,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "connectionsPerSource": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512
+        },
         "apiServer": {
           "type": "object",
           "additionalProperties": false,

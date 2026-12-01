@@ -11,7 +11,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use control::{Control, KeyHash, Name};
 use http::header::{
-    ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER,
+    ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER,
 };
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body::{Frame, SizeHint};
@@ -193,12 +193,20 @@ impl Gateway {
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(KeyHash::of);
+        // A caller without a valid key gets its refusal and loses the connection.
+        let unauthenticated = |refusal: &Refusal| {
+            let mut response = refused(refusal);
+            response
+                .headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+            response
+        };
         let Some(key) = key else {
-            return Ok(refused(&Refusal::invalid_key()));
+            return Ok(unauthenticated(&Refusal::invalid_key()));
         };
         let label = match self.control.check_key(&key) {
             Ok(label) => label,
-            Err(reply) => return Ok(refused(&reply.into())),
+            Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
         let response = match route {
             None => self.models(&key),
@@ -864,6 +872,12 @@ mod tests {
             assert!(!response.status().is_success(), "{path}");
             assert!(response.headers().get(label::HEADER).is_none(), "{path}");
         }
+        let unknown = gateway
+            .clone()
+            .handle(call("/v1/chat/completions", "l8s-unknown", "{}"))
+            .await
+            .unwrap();
+        assert_eq!(unknown.headers()[CONNECTION], "close");
     }
 
     #[tokio::test]
