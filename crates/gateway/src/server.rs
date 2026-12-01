@@ -53,8 +53,9 @@ pub struct Gateway {
     /// The URL of an engine Service's Lemonade.
     engine_url: Box<dyn Fn(&str) -> String + Send + Sync>,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
-    /// takes its `Content-Length`, or `MAX_BODY` without one.
+    /// takes twice its `Content-Length`, or `MAX_BODY`, for the body as read and as sent.
     body_budget: Arc<Semaphore>,
+    body_budget_size: u32,
     /// How long a streamed answer may be silent before it ends as not whole.
     idle_timeout: Duration,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
@@ -64,12 +65,12 @@ pub struct Gateway {
 /// Admission to one engine: the first answers at once, the second those and the ones waiting.
 type Admission = (Arc<Semaphore>, Arc<Semaphore>);
 
-/// A request body, read and parsed, with the share of the byte budget it holds until it's sent.
+/// A request body as read, with the share of the byte budget it holds until it's sent.
 struct Received {
     path: String,
     accept: Option<HeaderValue>,
     budget: OwnedSemaphorePermit,
-    body: Value,
+    body: Bytes,
 }
 
 /// A request control has opened. Dropped before `complete`, it fails: a request whose client
@@ -144,6 +145,7 @@ impl Gateway {
             lemonade_key,
             engine_url,
             body_budget: Arc::new(Semaphore::new(body_budget as usize)),
+            body_budget_size: body_budget,
             idle_timeout,
             client: Client::builder(TokioExecutor::new()).build(connector),
             engines: Mutex::default(),
@@ -227,7 +229,7 @@ impl Gateway {
         }
     }
 
-    /// Reads and parses the body once the byte budget has room for it.
+    /// Reads the body once the byte budget has room for it.
     async fn read<B>(&self, request: Request<B>) -> Result<Received, Refusal>
     where
         B: http_body::Body<Data = Bytes>,
@@ -251,9 +253,11 @@ impl Gateway {
         };
         let budget = tokio::time::timeout(
             BODY_TIMEOUT,
-            self.body_budget
-                .clone()
-                .acquire_many_owned(u32::try_from(length).unwrap_or(u32::MAX)),
+            self.body_budget.clone().acquire_many_owned(
+                u32::try_from(length.saturating_mul(2))
+                    .unwrap_or(u32::MAX)
+                    .min(self.body_budget_size),
+            ),
         )
         .await
         .ok()
@@ -280,18 +284,11 @@ impl Gateway {
             )
         })?
         .map_err(|_| too_large())?;
-        let body = serde_json::from_slice::<Value>(&collected.to_bytes()).map_err(|_| {
-            Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_json",
-                "the body is not valid JSON",
-            )
-        })?;
         Ok(Received {
             path,
             accept,
             budget,
-            body,
+            body: collected.to_bytes(),
         })
     }
 
@@ -309,9 +306,10 @@ impl Gateway {
             path,
             accept,
             budget,
-            mut body,
+            body,
         } = self.read(request).await?;
-        let requested = fields::apply(route, &mut body)?;
+        let checked = fields::check(route, &body)?;
+        let requested = checked.model.clone();
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(
                 StatusCode::BAD_REQUEST,
@@ -365,12 +363,9 @@ impl Gateway {
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
-        if let Value::Object(fields) = &mut body {
-            fields.insert(
-                "model".to_owned(),
-                Value::String(format!("user.{}", engine.deployment)),
-            );
-        }
+        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment)));
+        drop(checked);
+        drop(body);
         let upstream = Request::post(format!(
             "{}{path}",
             (self.engine_url)(&engine.engine_service)
@@ -379,7 +374,7 @@ impl Gateway {
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
         .body(
-            Full::new(Bytes::from(body.to_string()))
+            Full::new(sent)
                 .map_frame(move |frame| {
                     // The budget comes back once the body is sent and dropped.
                     let _ = &budget;
@@ -388,7 +383,6 @@ impl Gateway {
                 .boxed(),
         )
         .map_err(|_| not_ready())?;
-        drop(body);
         let unreachable = |code, message: &str| {
             tracing::warn!(
                 deployment = engine.deployment,
@@ -460,13 +454,7 @@ impl Gateway {
                 )
             })?
             .to_bytes();
-            let answer = match serde_json::from_slice::<Value>(&answer) {
-                Ok(Value::Object(mut fields)) if fields.contains_key("model") => {
-                    fields.insert("model".to_owned(), Value::String(requested));
-                    Bytes::from(Value::Object(fields).to_string())
-                }
-                _ => answer,
-            };
+            let answer = fields::with_model(&answer, &requested).map_or(answer, Bytes::from);
             drop((admitted, running));
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
@@ -906,11 +894,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read() {
+        // A body takes twice its length, as read and as sent: 64 bytes fill 128.
         let gateway = Arc::new(Gateway::new(
             control().0,
             "lemonade-key".to_owned(),
             Box::new(|_| String::new()),
-            64,
+            128,
             IDLE,
         ));
         let request = |length: usize, polled: Arc<AtomicBool>| {
