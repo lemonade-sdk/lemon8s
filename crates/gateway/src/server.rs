@@ -194,13 +194,19 @@ impl Gateway {
         let Some(key) = key else {
             return Ok(refused(&Refusal::invalid_key()));
         };
-        Ok(match route {
+        let label = match self.control.check_key(&key) {
+            Ok(label) => label,
+            Err(reply) => return Ok(refused(&reply.into())),
+        };
+        let response = match route {
             None => self.models(&key),
             Some(route) => self
                 .forward(route, key, request)
                 .await
                 .unwrap_or_else(|refusal| refused(&refusal)),
-        })
+        };
+        // Once the session is known, every answer carries its label, refusals included.
+        Ok(labeled(response, &label))
     }
 
     fn models(&self, key: &KeyHash) -> Response<Body> {
@@ -215,22 +221,18 @@ impl Gateway {
                     })
                     .collect();
                 let body = json!({"object": "list", "data": data});
-                labeled(
-                    full(StatusCode::OK, "application/json", body.to_string()),
-                    &list.label,
-                )
+                full(StatusCode::OK, "application/json", body.to_string())
             }
             Err(reply) => refused(&reply.into()),
         }
     }
 
-    /// Checks the key, then reads and parses the body once the byte budget has room for it.
-    async fn read<B>(&self, key: &KeyHash, request: Request<B>) -> Result<Received, Refusal>
+    /// Reads and parses the body once the byte budget has room for it.
+    async fn read<B>(&self, request: Request<B>) -> Result<Received, Refusal>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
     {
-        self.control.check_key(key)?;
         let too_large = || {
             Refusal::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -308,7 +310,7 @@ impl Gateway {
             accept,
             budget,
             mut body,
-        } = self.read(&key, request).await?;
+        } = self.read(request).await?;
         let requested = fields::apply(route, &mut body)?;
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(
@@ -478,7 +480,7 @@ impl Gateway {
                 out.headers_mut().insert(name, value.clone());
             }
         }
-        Ok(labeled(out, &opened.label))
+        Ok(out)
     }
 }
 
@@ -837,6 +839,43 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(!String::from_utf8_lossy(&body).contains("42"), "{body:?}");
+    }
+
+    #[tokio::test]
+    async fn every_answer_carries_the_label_once_the_session_is_known_and_none_before() {
+        let gateway = Arc::new(Gateway::new(
+            control().0,
+            "lemonade-key".to_owned(),
+            Box::new(|_| String::new()),
+            ROOMY,
+            IDLE,
+        ));
+        let call = |path: &str, key: &str, body: &'static str| {
+            Request::post(path)
+                .header(AUTHORIZATION, format!("Bearer {key}"))
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap()
+        };
+        let refused = gateway
+            .clone()
+            .handle(call("/v1/chat/completions", KEY, "not json"))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let value: Value =
+            serde_json::from_str(refused.headers()[label::HEADER].to_str().unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"version": 1, "confidentiality": ["finance"], "integrity": "untrusted"})
+        );
+        for (path, key) in [
+            ("/v1/chat/completions", "l8s-unknown"),
+            ("/api/v1/pull", KEY),
+        ] {
+            let response = gateway.clone().handle(call(path, key, "{}")).await.unwrap();
+            assert!(!response.status().is_success(), "{path}");
+            assert!(response.headers().get(label::HEADER).is_none(), "{path}");
+        }
     }
 
     #[tokio::test]

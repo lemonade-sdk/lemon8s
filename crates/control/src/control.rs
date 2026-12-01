@@ -497,9 +497,10 @@ impl Control {
         ]
     }
 
-    /// Whether `key` holds a live session whose `User` still exists; decides nothing else.
-    pub fn check_key(&self, key: &KeyHash) -> Result<(), ErrorReply> {
-        self.holder(key).map(drop)
+    /// Whether `key` holds a live session whose `User` still exists, and the session's label;
+    /// decides nothing else.
+    pub fn check_key(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
+        self.holder(key).map(|holder| holder.label)
     }
 
     /// Arrival-time authorization, before any prompt leaves the gateway: the request starts

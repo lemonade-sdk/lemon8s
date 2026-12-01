@@ -251,9 +251,12 @@ def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
 def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
     key = {"unknown": "l8s-" + "0" * 64}.get(which, keys.get(which))
-    status, body, _ = gateway.call("/v1/models", key=key, authorized=which != "missing")
+    status, body, headers = gateway.call(
+        "/v1/models", key=key, authorized=which != "missing"
+    )
     assert status == 401, body
     assert body["error"]["code"] == "invalid_api_key", body
+    assert "lemon8s-label" not in headers, headers
 
 
 def test_the_prompt_cache_stays_off_whatever_the_client_asks(gateway, model, keys):
@@ -301,9 +304,10 @@ def test_fields_the_operator_owns_are_refused(
     gateway, model, keys, path, field, value, code
 ):
     body = {"model": model, "input": "hi", "messages": ANSWER["messages"], field: value}
-    status, refused, _ = gateway.call(path, body, key=keys["finance"])
+    status, refused, headers = gateway.call(path, body, key=keys["finance"])
     assert status == 400, refused
     assert refused["error"]["code"] == code, refused
+    assert label(headers)["confidentiality"] == ["finance"]
 
 
 @pytest.mark.parametrize(
