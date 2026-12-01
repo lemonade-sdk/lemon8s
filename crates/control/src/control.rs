@@ -1255,3 +1255,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(all(test, feature = "shuttle"))]
+mod schedules;
