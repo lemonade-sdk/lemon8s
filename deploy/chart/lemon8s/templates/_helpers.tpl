@@ -57,15 +57,16 @@ app.kubernetes.io/component: gateway
 {{ include "lemon8s.chartLabels" . }}
 {{- end }}
 
-{{- /* A Model's source and checkpoints, and a ModelDeployment's node and model, can't change, so
-their names carry a hash of them: changing one in values makes new objects in place of the old. */}}
+{{- /* A Model's source and checkpoints, and a ModelDeployment's node and model, can't change, and
+a Model's approvals decide its engines' labels, so their names carry a hash of them: changing one in
+values makes new objects in place of the old, and no live object changes its label. */}}
 {{- define "lemon8s.modelObject" -}}
 {{- $root := index . 0 }}
 {{- $name := index . 1 }}
 {{- $fixed := "" }}
 {{- range $root.Values.models }}
 {{- if eq .name $name }}
-{{- $fixed = toJson (dict "source" (.source | default "huggingface") "checkpoints" .checkpoints) }}
+{{- $fixed = toJson (dict "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "lemon8s.approvedFor" (list $root $name) | fromJsonArray)) }}
 {{- end }}
 {{- end }}
 {{- printf "%s-%s" $root.Release.Name (regexReplaceAll "[^a-z0-9.-]+" (lower $name) "-") | trunc 244 | trimSuffix "-" | trimSuffix "." }}-{{ sha256sum $fixed | trunc 8 }}
