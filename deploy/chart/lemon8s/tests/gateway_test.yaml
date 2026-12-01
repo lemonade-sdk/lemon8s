@@ -202,8 +202,61 @@ tests:
         documentIndex: 1
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-a914ce79
+          value: lemonade-finance-1f39f527
         documentIndex: 1
+
+  - it: makes a new ModelDeployment when an engine's tags change, so it never serves two labels
+    template: engines.yaml
+    documentIndex: 1
+    set:
+      engines:
+        - name: finance
+          model: Qwen3-0.6B
+          tags: [finance, hr]
+          ctxSize: 8192
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-finance-[0-9a-f]{8}$
+      - notEqual:
+          path: metadata.name
+          value: lemonade-finance-1f39f527
+
+  - it: makes new ModelDeployments when their model's approvals change
+    template: engines.yaml
+    documentIndex: 1
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          approvedFor: [finance]
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - notEqual:
+          path: metadata.name
+          value: lemonade-finance-1f39f527
+
+  - it: keeps a model's approvals empty when they're set empty
+    template: engines.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          approvedFor: []
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.approvedFor
+          value: []
 
   - it: makes new ModelDeployments when the Node changes
     template: engines.yaml
@@ -213,7 +266,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-a914ce79
+          value: lemonade-finance-1f39f527
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
@@ -233,7 +286,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"model_name": "user.lemonade-finance-legal-a914ce79"'
+          pattern: '"model_name": "user.lemonade-finance-legal-e0c1d948"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"ctx_size": 4096'

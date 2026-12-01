@@ -142,6 +142,8 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
 
    An engine past that still loads, but into the host's memory, and decodes about 45% slower. To change a model's files, give it a new name, as [Declare models](#declare-models) says, and point every engine on it at the new name.
 
+   An engine's label is its tags within its model's `approvedFor`, which defaults to every tag the model's engines serve. Changing either makes a new engine, under a new name: the upgrade deletes the old ModelDeployment and restarts Lemonade, which ends the old engine's process and its cache, so no engine ever holds data of two labels. The old registration stays on the volume, unused, until `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<its name>`.
+
 3. Install or upgrade with the gateway, the Node Lemonade runs on, and the addresses apps reach it at, which the certificate must name. Helm installs the custom resource definitions only on a first install, so an upgrade applies them first:
 
    ```bash

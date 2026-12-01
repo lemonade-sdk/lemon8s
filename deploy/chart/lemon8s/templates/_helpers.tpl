@@ -71,11 +71,37 @@ their names carry a hash of them: changing one in values makes new objects in pl
 {{- printf "%s-%s" $root.Release.Name (regexReplaceAll "[^a-z0-9.-]+" (lower $name) "-") | trunc 244 | trimSuffix "-" | trimSuffix "." }}-{{ sha256sum $fixed | trunc 8 }}
 {{- end }}
 
+{{- /* The tags a model in values is approved for, as JSON: its approvedFor if set, even empty,
+otherwise every tag its engines serve. */}}
+{{- define "lemon8s.approvedFor" -}}
+{{- $root := index . 0 }}
+{{- $name := index . 1 }}
+{{- $approved := list }}
+{{- $explicit := false }}
+{{- range $root.Values.models }}
+{{- if and (eq .name $name) (hasKey . "approvedFor") }}
+{{- $explicit = true }}
+{{- $approved = .approvedFor | default list }}
+{{- end }}
+{{- end }}
+{{- if not $explicit }}
+{{- range $root.Values.engines }}
+{{- if eq .model $name }}
+{{- $approved = concat $approved .tags }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $approved | uniq | sortAlpha | toJson }}
+{{- end }}
+
+{{- /* An engine's name also carries its label, its tags and its model's approvals, so a new label
+makes a new engine, and data of one label never reaches an engine that held another's. */}}
 {{- define "lemon8s.deploymentObject" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
 {{- $model := include "lemon8s.modelObject" (list $root $engine.model) }}
-{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s" $root.Values.node $model) | trunc 8) }}
+{{- $label := list ($engine.tags | default list | uniq | sortAlpha) (include "lemon8s.approvedFor" (list $root $engine.model) | fromJsonArray) | toJson }}
+{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" $root.Values.node $model $label) | trunc 8) }}
 {{- end }}
 
 {{- define "lemon8s.tlsSource" -}}

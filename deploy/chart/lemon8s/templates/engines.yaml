@@ -4,8 +4,7 @@
 {{- end }}
 {{- $served := dict }}
 {{- range .Values.engines }}
-{{- $tags := index $served .model | default list }}
-{{- $_ := set $served .model (concat $tags .tags | uniq) }}
+{{- $_ := set $served .model true }}
 {{- end }}
 {{- range .Values.models }}
 {{- if hasKey $served .name }}
@@ -30,8 +29,7 @@ spec:
   {{- end }}
   checkpoints:
     {{- toYaml .checkpoints | nindent 4 }}
-  approvedFor:
-    {{- toYaml (.approvedFor | default (index $served .name | sortAlpha)) | nindent 4 }}
+  approvedFor: {{ include "lemon8s.approvedFor" (list $ .name) }}
 {{- end }}
 {{- end }}
 {{- range .Values.engines }}
