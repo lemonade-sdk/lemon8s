@@ -156,7 +156,7 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
 
    One gateway runs per namespace: control reads every engine in it, so a second release there refuses to install.
 
-   So that a node short of memory keeps them, the gateway and Lemonade share a PriorityClass the chart makes, at `priority`, 100,000 by default, which never preempts other pods. The gateway is Guaranteed, with requests equal to its limits. Lemonade requests 512 MiB plus `engineMemoryMiB`, 1,024 by default, for each engine, the host memory its process takes beyond the GPU's; to make it Guaranteed too, set `resources.requests` and `resources.limits` to the same CPU and memory, and `settings.ctx_size`, as values.yaml says.
+   So that a node short of memory keeps them, the gateway and Lemonade share a PriorityClass the chart makes, at `priority`, 100,000 by default, which never preempts other pods. The gateway is Guaranteed, with requests equal to its limits. Lemonade requests 512 MiB plus `engineMemoryMiB`, 1,024 by default, for each engine, the host memory its process takes beyond the GPU's, unless `resources` sets a memory request or limit; to make it Guaranteed too, set `resources.requests` and `resources.limits` to the same CPU and memory, and `settings.ctx_size`, as values.yaml says.
 
    The gateway's Service is a LoadBalancer, which needs one from the cluster, or it stays Pending; otherwise set `service.type` to `NodePort` and give apps the node's address and port. Add the address apps use to `tls.ipAddresses` or `tls.dnsNames`.
 

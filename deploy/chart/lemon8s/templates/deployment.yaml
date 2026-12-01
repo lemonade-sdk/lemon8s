@@ -5,9 +5,10 @@
 {{- end }}
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
-{{- /* A memory request keeps Lemonade from being the first pod a node short of memory evicts. */}}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
-{{- if not (hasKey $requests "memory") }}
+{{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
+memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
+{{- if and .Values.gateway.image (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
 {{- $_ := set $requests "memory" (printf "%dMi" (add 512 (mul (len (.Values.engines | default list)) .Values.engineMemoryMiB))) }}
 {{- end }}
 apiVersion: apps/v1
@@ -148,13 +149,17 @@ spec:
             periodSeconds: 1
           securityContext:
             {{- include "lemon8s.containerSecurityContext" . | nindent 12 }}
+          {{- if or $requests $limits }}
           resources:
+            {{- with $requests }}
             requests:
-              {{- toYaml $requests | nindent 14 }}
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
             {{- with $limits }}
             limits:
               {{- toYaml . | nindent 14 }}
             {{- end }}
+          {{- end }}
           volumeMounts:
             {{- include "lemon8s.volumeMounts" . | nindent 12 }}
       volumes:

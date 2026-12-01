@@ -28,9 +28,9 @@ engines: []
 # every engine is this many times its ctxSize.
 engineParallel: 4
 
-# Memory each engine's process takes on the host, beyond what the GPU holds, in MiB. Lemonade
-# requests 512 MiB plus this much per engine, unless resources.requests.memory is set, so a node
-# short of memory evicts it after pods that request none.
+# Memory each engine's process takes on the host, beyond what the GPU holds, in MiB. With the
+# gateway, Lemonade requests 512 MiB plus this much per engine, unless resources sets a memory
+# request or limit, so a node short of memory evicts it after pods that request none.
 engineMemoryMiB: 1024
 
 # With the gateway, the priority of its pod and Lemonade's, in a PriorityClass the chart makes
