@@ -487,14 +487,58 @@ impl Gateway {
     }
 }
 
+/// The longest start of a line `Events` keeps: enough for any event that ends an answer.
+const LINE_KEPT: usize = 32;
+
+/// What an engine's event stream has said so far, line by line: whether its last event ends an
+/// answer, as `data: [DONE]` and Anthropic's `message_stop` do and an `error` event doesn't.
+#[derive(Default)]
+struct Events {
+    line: Vec<u8>,
+    /// Whether the event being read ends an answer, once it has a field.
+    event: Option<bool>,
+    ended: bool,
+}
+
+impl Events {
+    fn read(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if byte != b'\n' {
+                if self.line.len() <= LINE_KEPT {
+                    self.line.push(byte);
+                }
+                continue;
+            }
+            let line = self.line.strip_suffix(b"\r").unwrap_or(&self.line);
+            if line.is_empty() {
+                self.ended = self.event.take().unwrap_or(self.ended);
+            } else if !line.starts_with(b":") {
+                let (field, value) =
+                    line.split_at(line.iter().position(|b| *b == b':').unwrap_or(line.len()));
+                let value = value.strip_prefix(b":").unwrap_or(value);
+                let value = value.strip_prefix(b" ").unwrap_or(value);
+                let ends = (field == b"data" && value == b"[DONE]")
+                    || (field == b"event" && value == b"message_stop");
+                self.event = Some(self.event.unwrap_or(false) || ends);
+            }
+            self.line.clear();
+        }
+    }
+
+    fn ended(&self) -> bool {
+        self.event.unwrap_or(self.ended)
+    }
+}
+
 /// An engine's streamed answer, passed through frame by frame. `end` learns, once, whether it
-/// was whole: yes at its end; no on an error, after `idle_timeout` of silence, or if the client
-/// went away first.
+/// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
+/// `idle_timeout` of silence, or if the client went away first.
 struct Tracked<B> {
     inner: B,
     end: Option<End>,
     idle_timeout: Duration,
     idle: Pin<Box<Sleep>>,
+    events: Events,
 }
 
 impl<B> Tracked<B> {
@@ -504,6 +548,7 @@ impl<B> Tracked<B> {
             end: Some(end),
             idle_timeout,
             idle: Box::pin(tokio::time::sleep(idle_timeout)),
+            events: Events::default(),
         }
     }
 
@@ -528,13 +573,18 @@ where
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         match Pin::new(&mut self.inner).poll_frame(cx) {
             Poll::Ready(None) => {
-                self.finish(true);
+                let whole = self.events.ended();
+                self.finish(whole);
                 Poll::Ready(None)
             }
             Poll::Ready(Some(Ok(frame))) => {
+                if let Some(data) = frame.data_ref() {
+                    self.events.read(data);
+                }
                 // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                 if self.inner.is_end_stream() {
-                    self.finish(true);
+                    let whole = self.events.ended();
+                    self.finish(whole);
                 } else {
                     let deadline = Instant::now() + self.idle_timeout;
                     self.idle.as_mut().reset(deadline);
@@ -1048,7 +1098,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_is_whole_at_its_last_frame_though_nothing_polls_past_it() {
-        let (mut body, ends) = tracked(Full::new(Bytes::from_static(b"data: {}\n\n")));
+        let (mut body, ends) = tracked(Full::new(Bytes::from_static(b"data: [DONE]\n\n")));
         assert!(matches!(body.frame().await, Some(Ok(_))));
         assert_eq!(*ends.lock().unwrap(), [true]);
         assert!(body.frame().await.is_none());
@@ -1057,17 +1107,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_answer_is_whole() {
+    async fn an_empty_answer_is_not_whole() {
         let (mut body, ends) = tracked(Empty::<Bytes>::new());
         assert!(!http_body::Body::is_end_stream(&body));
         assert!(body.frame().await.is_none());
-        assert_eq!(*ends.lock().unwrap(), [true]);
+        assert_eq!(*ends.lock().unwrap(), [false]);
     }
 
     #[tokio::test]
     async fn an_answer_that_ends_without_saying_so_ahead_is_whole_at_its_end() {
         let frames = stream::iter(
-            [b"data: 1\n\n", b"data: 2\n\n"]
+            [&b"data: 1\n\n"[..], b"data: [DONE]\n\n"]
                 .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from_static(text)))),
         );
         let (mut body, ends) = tracked(StreamBody::new(frames));
@@ -1076,6 +1126,49 @@ mod tests {
         assert!(ends.lock().unwrap().is_empty());
         assert!(body.frame().await.is_none());
         assert_eq!(*ends.lock().unwrap(), [true]);
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_whole_only_if_its_last_event_ends_it() {
+        let message_start = r#"event: message_start
+data: {"type":"message_start","message":{"content":[]}}
+
+"#;
+        for (frames, whole) in [
+            (vec!["data: {}\n\n", "data: [DO", "NE]\n\n"], true),
+            (vec!["data: [DONE]\r\n\r\n: ping\n\n"], true),
+            (
+                vec![
+                    message_start,
+                    "event: message_st",
+                    "op\ndata: {\"type\":\"message_stop\"}\n\n",
+                ],
+                true,
+            ),
+            (vec!["data: {}\n\n"], false),
+            (
+                vec!["data: {\"error\":{\"message\":\"failed\"}}\n\n"],
+                false,
+            ),
+            (
+                vec![
+                    message_start,
+                    "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\"}}\n\n",
+                ],
+                false,
+            ),
+            (vec!["data: [DONE]\n\ndata: {}\n\n"], false),
+        ] {
+            let stream = stream::iter(
+                frames
+                    .clone()
+                    .into_iter()
+                    .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from(text)))),
+            );
+            let (body, ends) = tracked(StreamBody::new(stream));
+            body.collect().await.unwrap();
+            assert_eq!(*ends.lock().unwrap(), [whole], "{frames:?}");
+        }
     }
 
     #[tokio::test]
