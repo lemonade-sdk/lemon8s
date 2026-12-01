@@ -138,6 +138,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
                   key: admin-api-key
+            # Vulkan engines clear the GPU's local memory, which RADV otherwise leaves to the next process.
+            - name: radv_clear_lds
+              value: "true"
           ports:
             - name: http
               containerPort: 13305

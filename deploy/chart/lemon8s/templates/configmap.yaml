@@ -67,7 +67,9 @@ data:
   {{- end }}
   {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
   {{- $slots := printf "--parallel %d" (int $.Values.engineParallel) }}
-  {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) "llamacpp_args" (trim (printf "%s %s" $args $slots))) }}
+  {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148); a --cache-ram in the model's own arguments comes after it, so it takes precedence. */}}
+  {{- $cache := "--cache-ram 0 --no-cache-idle-slots" }}
+  {{- $options := mergeOverwrite (deepCopy ($model.recipeOptions | default dict)) (dict "auto_update" false "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) "llamacpp_args" (join " " (compact (list $cache $args $slots)))) }}
   {{- $definition := dict "model_name" (printf "user.%s" (include "lemon8s.deploymentObject" (list $ $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
   {{- with $model.source }}
   {{- $_ := set $definition "source" . }}
