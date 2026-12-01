@@ -635,7 +635,7 @@ tests:
           value: {cpu: "1", memory: 1Gi}
       - equal:
           path: spec.template.spec.priorityClassName
-          value: lemon8s-lemonade-lemonade
+          value: lemon8s-lemonade-lemonade-100000
 
   - it: makes the PriorityClass the gateway and Lemonade share, which never preempts
     template: cluster.yaml
@@ -649,3 +649,26 @@ tests:
       - equal:
           path: preemptionPolicy
           value: Never
+      - equal:
+          path: metadata.name
+          value: lemon8s-lemonade-lemonade-100000
+
+  - it: names a changed priority's PriorityClass anew, since a PriorityClass's value can't change
+    set:
+      priority: 5000
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemon8s-lemonade-lemonade-5000
+        template: cluster.yaml
+        documentIndex: 5
+      - equal:
+          path: value
+          value: 5000
+        template: cluster.yaml
+        documentIndex: 5
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: lemon8s-lemonade-lemonade-5000
+        template: gateway.yaml
+        documentIndex: 3

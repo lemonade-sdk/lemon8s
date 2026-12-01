@@ -290,7 +290,7 @@ tests:
           value: 2560Mi
       - equal:
           path: spec.template.spec.priorityClassName
-          value: lemon8s-lemonade-lemonade
+          value: lemon8s-lemonade-lemonade-100000
 
   - it: requests no memory of its own without the gateway, as before it
     template: deployment.yaml

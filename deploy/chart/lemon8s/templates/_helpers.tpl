@@ -127,6 +127,11 @@ makes a new engine, and data of one label never reaches an engine that held anot
 {{- ternary .Values.tls.existingSecret (printf "%s-gateway-tls" .Release.Name) (eq (include "lemon8s.tlsSource" .) "existing") }}
 {{- end }}
 
-{{- define "lemon8s.priorityClass" -}}
+{{- define "lemon8s.clusterName" -}}
 {{- printf "lemon8s-%s-%s" .Release.Namespace .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* A PriorityClass's value is immutable, so its name carries the value. */}}
+{{- define "lemon8s.priorityClass" -}}
+{{- printf "%s-%d" (include "lemon8s.clusterName" .) (int .Values.priority) }}
 {{- end }}
