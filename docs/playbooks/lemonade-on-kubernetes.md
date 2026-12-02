@@ -68,12 +68,17 @@ This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI t
    EOF
    ```
 
-3. On the server, install K3s with its embedded registry and WireGuard, keep the gateway's address on the server, as K3s's load balancer otherwise publishes it on every host, and make a join token that expires in 30 minutes. Then install Helm and AMD's GPU device plugin as in the README's [Try it](../../README.md#try-it) step 1; the plugin runs on every host:
+3. On the server, in the clone where you built the `l8s` CLI and `gateway.tar` as in the README's [Try it](../../README.md#try-it) step 1, install K3s with its embedded registry and WireGuard, with the gateway's image for K3s to import as it starts. `l8s install` installs one host, so these steps do what it does with the server's own flags: keep the gateway's address on the server, as K3s's load balancer otherwise publishes it on every host, copy K3s's kubeconfig for kubectl, Helm, and `l8s`, install AMD's GPU device plugin, which runs on every host, and make a join token that expires in 30 minutes:
 
    ```bash
+   sudo install -D -m 600 gateway.tar /var/lib/rancher/k3s/agent/images/l8s-gateway.tar
    curl -sfL https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh |
      INSTALL_K3S_VERSION=v1.37.2+k3s1 INSTALL_K3S_EXEC="--disable=traefik --embedded-registry --flannel-backend=wireguard-native" sh -
-   sudo k3s kubectl label node "$(hostname)" svccontroller.k3s.cattle.io/enablelb=true
+   (umask 077 && mkdir -p ~/.config/l8s && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.config/l8s/kubeconfig)
+   export KUBECONFIG=~/.config/l8s/kubeconfig
+   kubectl label node "$(hostname)" svccontroller.k3s.cattle.io/enablelb=true
+   helm upgrade --install amd-gpu amd-gpu --repo https://rocm.github.io/k8s-device-plugin --version 0.22.0 --namespace kube-system \
+     --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5
    sudo k3s token create --ttl 30m
    ```
 
@@ -116,7 +121,7 @@ This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI t
      - {name: qwen-2, model: Qwen3-4B-Instruct-2507, tags: [], ctxSize: 8192, host: workstation-2}
    ```
 
-6. From the computer that holds the certificate, give zot its key and certificate in a Secret, then delete `tls.key` there, and install as in the README's [Try it](../../README.md#try-it) step 3, with the values:
+6. Give zot its key and certificate in a Secret, from the computer that holds them, then delete `tls.key` there, and install the chart with the values:
 
    ```bash
    kubectl create namespace lemonade
@@ -126,7 +131,7 @@ This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI t
    helm install lemonade deploy/chart/lemonnetes --namespace lemonade -f hosts.yaml --set gateway.image=l8s-gateway:dev --timeout 30m
    ```
 
-   Anyone in `registry.clients` may pull from zot, and only the download Job pushes, with a password the chart makes. Apps reach the gateway at the server's address.
+   Anyone in `registry.clients` may pull from zot, and only the download Job pushes, with a password the chart makes. `l8s status` shows each host's engines, and people get keys with `l8s user add` and `l8s key create`, and connect apps with `l8s env`, as in the README's [Try it](../../README.md#try-it) step 3; apps reach the gateway at the server's address.
 
    After each install and upgrade, `kubectl -n lemonade get l8smodel` shows whether zot holds every image of each served model, in its `Available` condition: `True` with reason `InRegistry`, or `False` with reason `NotInRegistry`, whose message names the images zot lacks. kube-state-metrics' custom-resource configuration can export the condition to a dashboard.
 
