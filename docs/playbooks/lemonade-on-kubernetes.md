@@ -63,7 +63,7 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://rancherdeskt
    metadata: {name: ana}
    spec: {clearance: []}
    USER
-   (umask 077 && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json)
+   install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json
    export OPENAI_API_KEY=$(KUBECONFIG=operator.json ./l8s.exe -n lemonade session create --user ana)
    ```
 
@@ -272,7 +272,7 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
 5. Issue keys as a member of the `l8s:operators` group, which alone may create them. A cluster admin outside the group can act as a member with a copy of their kubeconfig, made here with `jq`, which holds their credentials, so only they may read it. A key without `--label` reaches the engines for no tags, such as the chart's default ones:
 
    ```bash
-   (umask 077 && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json)
+   install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json
    KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana --label finance --expires 30d
    ```
 
