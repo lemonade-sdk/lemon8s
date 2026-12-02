@@ -132,6 +132,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if not .Values.zot.enabled }}
 {{- fail "with hosts, set zot.enabled=true: the download Job pushes each host's models and build there" }}
 {{- end }}
+{{- if and .Release.IsUpgrade (lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name) }}
+{{- fail "this install runs on one host, and an upgrade can't add hosts, since the download Job runs before the registry exists: uninstall it, which keeps its models' volume, then install with hosts" }}
+{{- end }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- if ne .recipe "llamacpp" }}
 {{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp models only, for now" .name .recipe) }}
