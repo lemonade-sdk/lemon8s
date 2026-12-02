@@ -752,7 +752,7 @@ tests:
         template: gateway.yaml
         documentIndex: 3
 
-  - it: runs the gateway locked down, ready over HTTPS, Guaranteed, and with its priority
+  - it: runs the gateway locked down, ready and live over HTTPS, Guaranteed, and with its priority
     template: gateway.yaml
     documentIndex: 3
     asserts:
@@ -765,8 +765,13 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
           value: {path: /readyz, port: https, scheme: HTTPS}
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].livenessProbe
+          value:
+            httpGet: {path: /livez, port: https, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
       - equal:
           path: spec.template.spec.containers[0].resources.limits
           value: {cpu: "1", memory: 1Gi}

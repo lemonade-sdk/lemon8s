@@ -503,6 +503,14 @@ def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
     assert body["error"]["code"] == "no_deployment_for_label", body
 
 
+def test_the_gateway_is_live_without_a_key(gateway):
+    request = gateway.request("/livez", authorized=False)
+    with urllib.request.urlopen(request, timeout=60, context=gateway.context) as answer:
+        assert answer.status == 200
+        assert answer.read() == b"ok"
+        assert "lemon8s-label" not in answer.headers
+
+
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
 def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
     key = {"unknown": "l8s-" + "0" * 64}.get(which, keys.get(which))

@@ -190,6 +190,7 @@ impl Gateway {
     {
         let anthropic = request.uri().path() == "/v1/messages";
         let route = match (request.method(), request.uri().path()) {
+            (&Method::GET, "/livez") => return Ok(full(StatusCode::OK, "text/plain", "ok")),
             (&Method::GET, "/readyz") => {
                 return Ok(match self.control.current() {
                     Ok(()) => full(StatusCode::OK, "text/plain", "ok"),
@@ -1141,6 +1142,53 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unknown.headers()[CONNECTION], "close");
+    }
+
+    #[tokio::test]
+    async fn liveness_needs_no_key_and_no_control_while_readiness_needs_control_current() {
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let unlisted = Control::new(
+            Stores {
+                users: reflector::store().0,
+                sessions: reflector::store().0,
+                models: reflector::store().0,
+                deployments: reflector::store().0,
+                nodes: reflector::store().0,
+                endpoint_slices: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        );
+        for (control, ready) in [
+            (unlisted, StatusCode::SERVICE_UNAVAILABLE),
+            (control().0, StatusCode::OK),
+        ] {
+            let gateway = Arc::new(Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                Box::new(|_| String::new()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            ));
+            for (path, status) in [("/livez", StatusCode::OK), ("/readyz", ready)] {
+                let response = gateway
+                    .clone()
+                    .handle(Request::get(path).body(Empty::<Bytes>::new()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), status, "{path}");
+                assert!(response.headers().get(label::HEADER).is_none(), "{path}");
+            }
+            let posted = gateway
+                .handle(Request::post("/livez").body(Empty::<Bytes>::new()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(posted.status(), StatusCode::NOT_FOUND);
+        }
     }
 
     #[tokio::test]
