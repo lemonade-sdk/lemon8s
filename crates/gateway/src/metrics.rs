@@ -353,6 +353,21 @@ mod tests {
             "lemonade_broken{model_name=\"unclosed} 1\n",
         );
         let relayed = relay(&[("lemonade-a", lemonade), ("lemonade-b", other)]);
+        // Checked first, and never printed, so a failure below can print the text.
+        for (what, value) in [
+            ("a model's source", "checkpoint"),
+            ("a model's repository", "unsloth"),
+            ("an unknown label", "user="),
+            ("a person's name", "ana"),
+            ("a line that doesn't parse", "lemonade_broken"),
+        ] {
+            let found = relayed.lines().position(|line| line.contains(value));
+            assert!(
+                found.is_none(),
+                "the relay keeps {what} on line {}",
+                found.map_or(0, |n| n + 1)
+            );
+        }
         let samples = |text: &str| text.lines().filter(|l| !l.starts_with('#')).count();
         assert_eq!(
             samples(&relayed),
@@ -372,9 +387,6 @@ mod tests {
                 relayed.lines().any(|l| l == expected),
                 "{expected}\n{relayed}"
             );
-        }
-        for dropped in ["checkpoint", "unsloth", "user=", "ana", "lemonade_broken"] {
-            assert!(!relayed.contains(dropped), "{dropped}\n{relayed}");
         }
         let mut family = "";
         let mut seen = BTreeSet::new();

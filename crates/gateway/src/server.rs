@@ -1598,11 +1598,11 @@ mod tests {
         let request = served.await.unwrap();
         assert!(
             request.starts_with("get /metrics http/1.1\r\n"),
-            "{request}"
+            "the gateway asked Lemonade for another path"
         );
         assert!(
             request.contains("\r\nauthorization: bearer lemonade-key\r\n"),
-            "{request}"
+            "the gateway didn't send Lemonade's key"
         );
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
@@ -1611,6 +1611,18 @@ mod tests {
         );
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(body.to_vec()).unwrap();
+        // Checked first, and never printed, so a failure below can print the text.
+        for (what, value) in [
+            ("Lemonade's key", "lemonade-key"),
+            ("a model's source", "checkpoint"),
+        ] {
+            let found = text.lines().position(|line| line.contains(value));
+            assert!(
+                found.is_none(),
+                "/metrics/lemonade holds {what} on line {}",
+                found.map_or(0, |n| n + 1)
+            );
+        }
         assert!(
             text.lines()
                 .any(|l| l == r#"lemonade_server_up{engine_service="lemonade-lemonade"} 1"#),
@@ -1622,9 +1634,6 @@ mod tests {
             .filter(|word| word.starts_with("lemonade_"))
         {
             assert!(text.contains(queried), "the dashboard queries {queried}");
-        }
-        for secret in ["lemonade-key", "checkpoint"] {
-            assert!(!text.contains(secret), "{secret}\n{text}");
         }
         assert_eq!(
             gateway.metrics(&scrape(), None).await.status(),
@@ -1661,7 +1670,7 @@ mod tests {
             assert_eq!(text.contains("l8s_users "), users, "{text}");
             assert!(
                 !text.contains("l8s_gateway_certificate_expiration_timestamp_seconds "),
-                "{text}"
+                "/metrics lists an expiry it doesn't know"
             );
         }
     }
