@@ -72,7 +72,7 @@ spec:
                 call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
                 {{- if eq $replicas 0 }}
                 until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
-                  exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
+                  exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
                   call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }},l8s.io/host=${target##*:}" \
                     "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
                   perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
@@ -86,7 +86,7 @@ spec:
               {{- if and (eq $replicas 0) (not .Values.hosts) }}
               {{- /* Until no pod is left, terminating ones included, which the status counts only with the DeploymentReplicaSetTerminatingReplicas feature gate. */}}
               until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
-                exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
+                exit !($d->{kind} eq "Deployment" && $s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
                 call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }}" \
                   "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
                 perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
@@ -153,7 +153,7 @@ rules:
   # Its status shows when it has scaled Lemonade down, and the pods when the last one is gone.
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [{{ .Release.Name }}]
+    resourceNames: [{{ range $i, $lemonade := $stop }}{{ if $i }}, {{ end }}{{ $lemonade.name }}{{ end }}]
     verbs: [get]
   - apiGroups: [""]
     resources: [pods]

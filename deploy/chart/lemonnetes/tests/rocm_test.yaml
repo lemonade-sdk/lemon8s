@@ -138,6 +138,28 @@ tests:
           path: metadata.name
           value: lemonade-stop
 
+  - it: lets the stop Job read only the Deployments it stops, and counts only a Deployment's own status
+    template: scale.yaml
+    release:
+      upgrade: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [apps]
+            resources: [deployments]
+            resourceNames: [lemonade-host-c, lemonade-host-e]
+            verbs: [get]
+        documentSelector:
+          path: kind
+          value: Role
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'exit !\(\$d->\{kind\} eq "Deployment" && '
+        documentSelector:
+          path: metadata.name
+          value: lemonade-stop
+
   - it: on a first install, stops nothing and starts every host
     template: scale.yaml
     asserts:
