@@ -776,7 +776,27 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - Coder's footprint, which the first release adds for hosted agents, isn't measured.
 - **Grade:** prototype.
 
-### On the GPU path, the gateway's added latency isn't measured yet; on the CPU, a standard proxy carrying Lemonnetes's checks added 3.1 to 3.5 ms to the first token
+### On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event, TLS handshake included
+
+- **Device:** the Strix Halo's GPU.
+- **Evidence:** 10 pairs of streamed `/v1/messages` requests from the host, each pair sending one request straight to Lemonade's pod and one through the gateway, after one pair to warm up:
+  - **Time to `message_start`,** which Lemonade sends when it has read the prompt: 1.664 s straight to Lemonade at the median, and the gateway added 0.7 ms at the median (p10 −6.9 ms, p90 +6.5 ms).
+  - **Time to `message_stop`,** the end of the answer: the gateway added 0.5 ms at the median (p10 −8.3 ms, p90 +7.4 ms).
+  - **Lemonade's own TTFT,** from its log, differed by −2.5 ms at the median between the two paths, so the engine's work was the same on both.
+  - **In Claude Code's task runs,** from the gateway's `request_opened` event to the engine's slot launch took 32.4 ms at the median (p90 36.4 ms, n = 133). That span also covers Lemonade's routing and its reading of a prompt of about 12,000 tokens into tokens, so it bounds the gateway's share from above.
+- **Conditions:**
+  - 2026-12-01, one session; the common conditions above.
+  - Lemonade 2026.48.3 on Vulkan, with its llama-server b12233 and `radv_clear_lds=true`, serving Qwen3.6-35B-A3B at UD-Q4_K_XL with one slot and a context of 32,768 tokens, as the agents playbook installs it.
+  - The gateway as the chart ran it that day, one replica, on the same host.
+  - Each request was a new `curl` process with a new connection and a new prompt of about 2,000 tokens, and `max_tokens` 64. Straight to Lemonade: plain HTTP to the pod's port 13305, with Lemonade's API key. Through the gateway: HTTPS to its Service, with a person's key, so the gateway's time includes the TLS handshake and the key check.
+  - The paths alternated which went first, pair by pair.
+- **Limits:**
+  - One session and 10 pairs, one request at a time; the spread between pairs, about ±7 ms, is ten times the median difference, so the gateway's cost is below what this run resolves.
+  - No concurrent streams and no load on the gateway.
+  - The gateway's log records each request's events but no time to first token, so the task runs' 32.4 ms isn't split between the gateway and Lemonade.
+- **Grade:** one session.
+
+### On the CPU, a standard proxy carrying Lemonnetes's checks added 3.1 to 3.5 ms to the first token
 
 - **Device:** a Strix Halo's CPU.
 - **Evidence:**
@@ -786,7 +806,6 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 - **Limits:**
   - These are proxies with a plugin, not Lemonnetes's own gateway.
   - CPU only, with a 0.5B model.
-  - The gateway's added latency on a GPU engine, with the first release's gateway and real models, isn't measured yet.
 - **Grade:** prototype.
 
 ## What we haven't measured
@@ -796,7 +815,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - NPUs: one functional test, with no speed measurement, and no test that an NPU engine per label keeps labels apart.
   - CPU-only hosts: the end-to-end tests run on the CPU, and one trial ran on a shared host's CPU, but nothing is benchmarked.
   - Windows hosts, where Rancher Desktop's K3s gives pods no GPU.
-- **The gateway's added latency on the GPU path,** and its capacity: concurrent streams and TLS handshakes.
+- **The gateway's capacity:** concurrent streams and TLS handshakes, and its added latency under load.
 - **Agent workspaces on a Strix Halo:** a workspace's memory, CPU use, and start time, and Coder's own footprint beside the engines.
 - **Real agents beside an engine:** every agent load here is synthetic.
 - **How many people one host serves:** no public trace gives a team's arrivals or how many requests one person has in flight, and we measured one request at a time per engine. Nor chat's time between tokens while agents re-read their prompts. Public traces with prefix hashes, such as FreeInference's, would allow a replay.
