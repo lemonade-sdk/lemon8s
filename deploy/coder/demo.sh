@@ -85,7 +85,7 @@ fi
 node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
 [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 helm upgrade --install lemonade deploy/chart/lemonetes --namespace lemonade --timeout 30m --reset-then-reuse-values "${first[@]}" \
-  -f deploy/coder/demo.yaml --set gateway.image="$gateway_image" --set node="$node"
+  -f deploy/coder/demo.yaml --set gateway.enabled=true --set gateway.image="$gateway_image" --set node="$node"
 if [ -n "$built" ]; then
   # An image built again keeps its tag, so the gateway restarts to run it.
   kubectl -n lemonade rollout restart deploy/lemonade-gateway

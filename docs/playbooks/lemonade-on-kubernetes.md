@@ -176,7 +176,7 @@ The gateway serves HTTPS on port 13303 to apps on other machines. Each person ge
    ```bash
    kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonetes/crds/
    helm -n lemonade upgrade lemonade deploy/chart/lemonetes --reset-then-reuse-values -f models.yaml -f engines.yaml \
-     --set gateway.image=lemon3s-gateway:dev --set "tls.ipAddresses={<the host's IP address>}" \
+     --set gateway.enabled=true --set gateway.image=lemon3s-gateway:dev --set "tls.ipAddresses={<the host's IP address>}" \
      --set "node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}')"
    kubectl -n lemonade rollout status deploy/lemonade-gateway
    ```

@@ -1,4 +1,4 @@
-{{- if .Values.gateway.image }}
+{{- if .Values.gateway.enabled }}
 {{- $source := include "lemon3s.tlsSource" . }}
 {{- if ne $source "existing" }}
 {{- $service := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
