@@ -24,7 +24,7 @@ The demo takes a host with one of the Kubernetes distributions the README lists,
 You need `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`, and to build the images, Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where you run the script in Git Bash. On kind and minikube, their own CLI loads the images; on K3s, RKE2, kubeadm, and k0s, `sudo` does.
 
 ```bash
-git clone https://github.com/lemonade-sdk/lemon8s && cd lemon8s
+git clone https://github.com/lemonade-sdk/lemonetes && cd lemonetes
 deploy/coder/demo.sh --distribution k3s
 ```
 
