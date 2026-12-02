@@ -1,6 +1,6 @@
 # Watch the hosts on a dashboard
 
-A dashboard shows each host's GPU, CPU, and memory, and what the gateway sends its engines: tokens per second, requests running and waiting, requests by tags and outcome, and time to first token, for agents and for chat. [Prometheus](https://prometheus.io) collects the numbers and [Perses](https://perses.dev) draws them, each installed from its own chart, with the values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, as the [playbook](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) sets it up.
+A dashboard shows each host's GPU, CPU, and memory; what the gateway sends its engines: tokens per second, requests running and waiting, requests by tags and outcome, and time to first token, for agents and for chat; and what Lemonade reports of its engines: the models loaded, each engine's speed and first token, its prompt cache hits, and its busy slots. [Prometheus](https://prometheus.io) collects the numbers and [Perses](https://perses.dev) draws them, each installed from its own chart, with the values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, as the [playbook](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) sets it up.
 
 ## Install Prometheus and Perses
 
@@ -45,18 +45,24 @@ Each host is a line, named for its node, and each engine is a line, named for it
 | Requests in each engine | Requests each engine is running, up to `engineParallel`, and those waiting for a turn. |
 | Time to first token | From a request's arrival at the gateway to the first event of its streamed answer, at the median (p50) and the 95th percentile (p95). Agents are requests that offer tools, as Claude Code's do; chat is the rest. |
 | Requests by tags and outcome | Requests per second, by the tags of their key and how they ended: `ok`, `cut` when a stream stopped before its end, `engine_error` when Lemonade answered with an error, or the code of a refusal, as [Troubleshooting](lemonade-on-kubernetes.md#troubleshooting) lists. A request with an unknown key has no tags. |
+| Models loaded | Models each Lemonade has loaded, named for the Service the gateway reaches it through. |
+| Memory Lemonade reports | System memory in use on Lemonade's host, and the memory of its first GPU, VRAM and, on an APU, GTT too, by all the host's processes, as Lemonade reads them. The GPU's line is empty on a host without a GPU. |
+| Generation speed by engine | Tokens per second each engine generated in its latest answer: its own speed, whatever else it was running. |
+| First token by engine | Time to first token of each engine's latest answer, from the request's arrival at Lemonade, so without the time it waited in the gateway. |
+| Prompt cache hits | Of the prompt tokens each engine read, the share it took from its prompt cache, which skips their prefill. |
+| Busy slots and deferred requests | For each llama.cpp engine, the slots busy in each decode step, on average, up to `engineParallel`, and the requests it deferred because every slot was busy. |
 
 Prometheus also raises the alert `L8sUsersDropped` when more than half of the Users are deleted within an hour, as a delete in the wrong namespace would do, since deleting a User revokes it. It shows on Prometheus's Alerts page, which `kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090` serves at <http://localhost:9090/alerts>. The stack has no Alertmanager to send it on; point the alert at one of your own to be told.
 
-The gateway's metrics count requests and tokens by route, tags, outcome, and engine. They also count the Users and sessions control knows. They never name a person, key, session, or request, and hold no prompt or answer. Only Prometheus's pods, in `metrics.namespace` with the labels in `metrics.prometheusLabels`, reach them, on the gateway's port 13310.
+The gateway's metrics count requests and tokens by route, tags, outcome, and engine. They also count the Users and sessions control knows. They never name a person, key, session, or request, and hold no prompt or answer. On the same port, at `/metrics/lemonade`, the gateway relays Lemonade's own metrics, which it reads with Lemonade's `api-key`, so Prometheus holds no key. It keeps only the labels that name a model or an engine's kind, drops the rest, such as `checkpoint`, a model's repository path, which can name a person, and adds `engine_service`, the Service the gateway reaches that Lemonade through. Only Prometheus's pods, in `metrics.namespace` with the labels in `metrics.prometheusLabels`, reach either, on the gateway's port 13310.
 
 ## Use your own Prometheus and Perses
 
-Set `metrics.namespace` to your Prometheus's namespace, and `metrics.prometheusLabels` to its pods' labels, if they aren't `app.kubernetes.io/name: prometheus`. The PodMonitor and the alert's PrometheusRule need the Prometheus Operator, and carry the labels in `metrics.podMonitor.labels` for its selectors; without it, scrape port 13310 of the gateway's pod at `/metrics`. The host graphs need node-exporter with `--collector.drm`, and read the node's name from the `instance` label, as the relabeling in [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) sets it.
+Set `metrics.namespace` to your Prometheus's namespace, and `metrics.prometheusLabels` to its pods' labels, if they aren't `app.kubernetes.io/name: prometheus`. The PodMonitor and the alert's PrometheusRule need the Prometheus Operator, and carry the labels in `metrics.podMonitor.labels` for its selectors; without it, scrape port 13310 of the gateway's pod at `/metrics`, and at `/metrics/lemonade` as a job of its own. The host graphs need node-exporter with `--collector.drm`, and read the node's name from the `instance` label, as the relabeling in [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) sets it.
 
 The dashboard's ConfigMap, `<release>-dashboard`, goes in `metrics.namespace` too, so put your Perses there. Mount the ConfigMap in one of its provisioning folders, as [perses.yaml](../../deploy/monitoring/perses.yaml) does for a release named `lemonade`, or let the Perses chart's sidecar find it by its label, `perses.dev/resource: "true"`.
 
-Lemonade serves metrics of its own, such as llama.cpp's for each model, which [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics) shows how to collect.
+The PodMonitor that [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics) makes, which hands Prometheus Lemonade's `api-key`, isn't needed for the dashboard; turn it off, with its NetworkPolicy, unless something else reads it.
 
 ## Remove it
 

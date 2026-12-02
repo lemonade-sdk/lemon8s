@@ -85,7 +85,7 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: scrapes the gateway's metrics port with no key, beside Lemonade's monitor and with its labels
+  - it: scrapes the gateway's metrics port with no key, its own metrics and Lemonade's as two jobs, beside Lemonade's monitor and with its labels
     set:
       gateway.enabled: true
       metrics.namespace: monitoring
@@ -114,6 +114,11 @@ tests:
           path: spec.podMetricsEndpoints
           value:
             - port: metrics
+            - port: metrics
+              path: /metrics/lemonade
+              relabelings:
+                - targetLabel: job
+                  replacement: lemonade/lemonade-lemonade
 
   - it: alerts, with the monitor, when more than half of the Users go within an hour
     set:

@@ -31,8 +31,8 @@ while IFS=$'\t' read -r panel query; do
       answered=true
       break
     fi
-    # Without an AMD GPU, as on a runner, node-exporter's drm collector finds nothing to report.
-    if [[ $query == node_drm_* ]] && jq -e '.status == "success"' <<< "$answer" >/dev/null; then
+    # Without an AMD GPU, as on a runner, node-exporter's drm collector and Lemonade find no GPU to report.
+    if [[ $query =~ node_drm_|lemonade_vram_used_gb ]] && jq -e '.status == "success"' <<< "$answer" >/dev/null; then
       answered=true
       break
     fi

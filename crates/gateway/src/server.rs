@@ -27,7 +27,7 @@ use tokio::time::{Instant, Sleep};
 
 use crate::fields::{self, Route, Usage};
 use crate::label;
-use crate::metrics::{EngineLoad, MODELS, Metrics};
+use crate::metrics::{self, EngineLoad, MODELS, Metrics};
 use crate::refusal::Refusal;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -51,6 +51,8 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Requests that may wait for an engine, beyond those it works on, until P5c's queue.
 const ENGINE_WAITING: usize = 32;
+/// How long Lemonade gets to serve its metrics, within Prometheus's 10 s scrape timeout.
+const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
@@ -201,10 +203,13 @@ impl Gateway {
         }
     }
 
-    /// The answer on the metrics port: `GET /metrics` and nothing else, with no key.
-    pub fn metrics<B>(&self, request: &Request<B>) -> Response<Body> {
-        if request.method() != Method::GET || request.uri().path() != "/metrics" {
-            return full(StatusCode::NOT_FOUND, "text/plain", "not found");
+    /// The answer on the metrics port, with no key: the gateway's own metrics at `GET /metrics`,
+    /// Lemonade's at `GET /metrics/lemonade`, and nothing else.
+    pub async fn metrics<B>(&self, request: &Request<B>) -> Response<Body> {
+        match (request.method(), request.uri().path()) {
+            (&Method::GET, "/metrics") => {}
+            (&Method::GET, "/metrics/lemonade") => return self.lemonade_metrics().await,
+            _ => return full(StatusCode::NOT_FOUND, "text/plain", "not found"),
         }
         let reported: BTreeMap<String, String> = self
             .control
@@ -238,6 +243,54 @@ impl Gateway {
             StatusCode::OK,
             "application/openmetrics-text; version=1.0.0; charset=utf-8",
             text,
+        )
+    }
+
+    /// Lemonade's own metrics, from each engine Service control knows, read with Lemonade's key
+    /// so Prometheus needs none, relayed as `metrics::relay` keeps them. A Service that doesn't
+    /// answer is left out; if none does, the scrape fails.
+    async fn lemonade_metrics(&self) -> Response<Body> {
+        let services = self.control.engine_services().unwrap_or_default();
+        let scraped = futures::future::join_all(services.iter().map(|service| async move {
+            let request = Request::get(format!("{}/metrics", (self.engine_url)(service)))
+                .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+                .body(Full::new(Bytes::new()).boxed())
+                .ok()?;
+            let read = async {
+                let response = self.client.request(request).await.ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                Limited::new(response.into_body(), MAX_ANSWER)
+                    .collect()
+                    .await
+                    .ok()
+            };
+            let Ok(Some(body)) = tokio::time::timeout(LEMONADE_METRICS_TIMEOUT, read).await else {
+                tracing::warn!(service, "couldn't read Lemonade's metrics");
+                return None;
+            };
+            String::from_utf8(body.to_bytes().into())
+                .ok()
+                .map(|text| (service.as_str(), text))
+        }))
+        .await;
+        let scraped: Vec<(&str, &str)> = scraped
+            .iter()
+            .flatten()
+            .map(|(service, text)| (*service, text.as_str()))
+            .collect();
+        if scraped.is_empty() && !services.is_empty() {
+            return full(
+                StatusCode::BAD_GATEWAY,
+                "text/plain",
+                "no engine Service's Lemonade answered",
+            );
+        }
+        full(
+            StatusCode::OK,
+            "text/plain; version=0.0.4; charset=utf-8",
+            metrics::relay(&scraped),
         )
     }
 
@@ -1330,11 +1383,13 @@ mod tests {
                 IDLE,
                 PARALLEL,
             );
-            let response = gateway.metrics(
-                &Request::get("/metrics")
-                    .body(Empty::<Bytes>::new())
-                    .unwrap(),
-            );
+            let response = gateway
+                .metrics(
+                    &Request::get("/metrics")
+                        .body(Empty::<Bytes>::new())
+                        .unwrap(),
+                )
+                .await;
             let body = response.into_body().collect().await.unwrap().to_bytes();
             let text = String::from_utf8(body.to_vec()).unwrap();
             for sample in [
@@ -1422,11 +1477,13 @@ mod tests {
             let response = gateway.clone().handle(call(path, key, body)).await.unwrap();
             assert!(!response.status().is_success(), "{body}");
         }
-        let response = gateway.metrics(
-            &Request::get("/metrics")
-                .body(Empty::<Bytes>::new())
-                .unwrap(),
-        );
+        let response = gateway
+            .metrics(
+                &Request::get("/metrics")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
+            .await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(body.to_vec()).unwrap();
@@ -1471,11 +1528,85 @@ mod tests {
         for (request, status) in [
             (Request::get("/metrics"), StatusCode::OK),
             (Request::post("/metrics"), StatusCode::NOT_FOUND),
+            (Request::post("/metrics/lemonade"), StatusCode::NOT_FOUND),
             (Request::get("/v1/models"), StatusCode::NOT_FOUND),
         ] {
             let request = request.body(Empty::<Bytes>::new()).unwrap();
-            assert_eq!(gateway.metrics(&request).status(), status, "{request:?}");
+            assert_eq!(
+                gateway.metrics(&request).await.status(),
+                status,
+                "{request:?}"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
+        let (gateway, engine) = gateway_and_engine(control().0).await;
+        let lemonade = include_str!("../tests/lemonade-metrics.txt");
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = engine.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut chunk = [0u8; 4096];
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&chunk[..n]);
+            }
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\ncontent-length: {}\r\n\r\n{lemonade}",
+                        lemonade.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            String::from_utf8(request).unwrap().to_ascii_lowercase()
+        });
+        let scrape = || {
+            Request::get("/metrics/lemonade")
+                .body(Empty::<Bytes>::new())
+                .unwrap()
+        };
+        let response = gateway.metrics(&scrape()).await;
+        let request = served.await.unwrap();
+        assert!(
+            request.starts_with("get /metrics http/1.1\r\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains("\r\nauthorization: bearer lemonade-key\r\n"),
+            "{request}"
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
+            "text/plain; version=0.0.4; charset=utf-8"
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            text.lines()
+                .any(|l| l == r#"lemonade_server_up{engine_service="lemonade-lemonade"} 1"#),
+            "{text}"
+        );
+        let dashboard = include_str!("../../../deploy/chart/lemonnetes/files/dashboard.yaml");
+        for queried in dashboard
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|word| word.starts_with("lemonade_"))
+        {
+            assert!(text.contains(queried), "the dashboard queries {queried}");
+        }
+        for secret in ["lemonade-key", "checkpoint"] {
+            assert!(!text.contains(secret), "{secret}\n{text}");
+        }
+        assert_eq!(
+            gateway.metrics(&scrape()).await.status(),
+            StatusCode::BAD_GATEWAY,
+            "with no Lemonade answering"
+        );
     }
 
     #[tokio::test]
@@ -1489,11 +1620,13 @@ mod tests {
                 IDLE,
                 PARALLEL,
             );
-            let response = gateway.metrics(
-                &Request::get("/metrics")
-                    .body(Empty::<Bytes>::new())
-                    .unwrap(),
-            );
+            let response = gateway
+                .metrics(
+                    &Request::get("/metrics")
+                        .body(Empty::<Bytes>::new())
+                        .unwrap(),
+                )
+                .await;
             let body = response.into_body().collect().await.unwrap().to_bytes();
             let text = String::from_utf8(body.to_vec()).unwrap();
             for sample in ["l8s_users 1", "l8s_sessions 1"] {

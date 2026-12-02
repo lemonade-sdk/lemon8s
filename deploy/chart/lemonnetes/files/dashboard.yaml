@@ -223,6 +223,165 @@ spec:
                 spec:
                   query: "sum by (tags, outcome) (rate(l8s_gateway_requests_total[$__rate_interval]))"
                   seriesNameFormat: "{{tags}} {{outcome}}"
+    loaded-models:
+      kind: Panel
+      spec:
+        display:
+          name: Models loaded
+          description: Models each Lemonade has loaded, as it reports them.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: sum by (engine_service) (lemonade_loaded_models)
+                  seriesNameFormat: "{{engine_service}}"
+    model-speed:
+      kind: Panel
+      spec:
+        display:
+          name: Generation speed by engine
+          description: "Tokens per second each engine generated in its latest answer, as Lemonade reports it: the engine's own speed, apart from how busy it is."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (model_name) (lemonade_model_tokens_per_second)
+                  seriesNameFormat: "{{model_name}}"
+    model-first-token:
+      kind: Panel
+      spec:
+        display:
+          name: First token by engine
+          description: "Time to first token of each engine's latest answer, from the request's arrival at Lemonade, as Lemonade reports it."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: seconds
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (model_name) (lemonade_model_time_to_first_token_seconds)
+                  seriesNameFormat: "{{model_name}}"
+    prompt-cache:
+      kind: Panel
+      spec:
+        display:
+          name: Prompt cache hits
+          description: Of the prompt tokens each engine read, the share it took from its prompt cache.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: percent-decimal
+              min: 0
+              max: 1
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'sum by (model_name) (rate(lemonade_model_cache_tokens_total[$__rate_interval])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[$__rate_interval]))'
+                  seriesNameFormat: "{{model_name}}"
+    slots:
+      kind: Panel
+      spec:
+        display:
+          name: Busy slots and deferred requests
+          description: "For each llama.cpp engine, the slots busy in each decode step, on average, and the requests it deferred because every slot was busy."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode)
+                  seriesNameFormat: "{{model_name}} busy slots"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (model_name) (lemonade_llamacpp_requests_deferred)
+                  seriesNameFormat: "{{model_name}} deferred"
+    lemonade-memory:
+      kind: Panel
+      spec:
+        display:
+          name: Memory Lemonade reports
+          description: "System memory in use on each Lemonade's host, and its first GPU's memory, VRAM and, on an APU, GTT, by all the host's processes, as Lemonade reports them."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: bytes
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (engine_service) (lemonade_memory_used_gb) * 2^30
+                  seriesNameFormat: "{{engine_service}} system"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (engine_service) (lemonade_vram_used_gb) * 2^30
+                  seriesNameFormat: "{{engine_service}} GPU"
   layouts:
     - kind: Grid
       spec:
@@ -286,3 +445,46 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/requests"
+    - kind: Grid
+      spec:
+        display:
+          title: Lemonade
+          collapse:
+            open: true
+        items:
+          - x: 0
+            y: 0
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/loaded-models"
+          - x: 12
+            y: 0
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/lemonade-memory"
+          - x: 0
+            y: 8
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/model-speed"
+          - x: 12
+            y: 8
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/model-first-token"
+          - x: 0
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/prompt-cache"
+          - x: 12
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/slots"

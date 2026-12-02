@@ -170,7 +170,7 @@ Operators declare models in values, with the SHA-256 of every file. The download
 
 ### Lemonade's keys, held by the gateway (on main)
 
-Each install has two Lemonade keys, in their own Secret: `api-key`, for calling Lemonade's API, and `admin-api-key`, which can also change Lemonade's settings. A NetworkPolicy lets only the gateway reach Lemonade. The gateway holds the `api-key`, and so does Prometheus when the opt-in PodMonitor is on; the `admin-api-key` stays in Lemonade's pod, for `lemonade` commands run there. Both keys are in the environment of Lemonade's pod, and every engine Lemonade starts inherits it, so a compromised engine holds both, a risk [security.md](security.md) states. Clients never see either.
+Each install has two Lemonade keys, in their own Secret: `api-key`, for calling Lemonade's API, and `admin-api-key`, which can also change Lemonade's settings. A NetworkPolicy lets only the gateway reach Lemonade. The gateway holds the `api-key`, and so does Prometheus when Lemonade's opt-in PodMonitor is on; with the gateway, that PodMonitor isn't needed, since the gateway reads Lemonade's metrics with the key and relays them to Prometheus with none; the `admin-api-key` stays in Lemonade's pod, for `lemonade` commands run there. Both keys are in the environment of Lemonade's pod, and every engine Lemonade starts inherits it, so a compromised engine holds both, a risk [security.md](security.md) states. Clients never see either.
 
 ### Lemonade never reaches the internet (on main)
 
