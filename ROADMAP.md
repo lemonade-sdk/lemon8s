@@ -241,6 +241,13 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 - **Evidence:** design analysis.
 - **Brought in by:** a client that needs HTTP/2, refusals flooding the log, or an answer seen running on after its client slept.
 
+### GPU memory per pod on the dashboard
+
+- **What it is:** each pod's GPU memory in the dashboard's View, beside its CPU and memory, read from each GPU process's DRM fdinfo and charged to its pod.
+- **Why:** the View splits CPU and memory between serving, people's work, agents' work, and Lemonnetes's system, but GPU memory, which bounds how many engines fit, only for the whole host.
+- **Evidence:** design analysis; neither node-exporter's drm collector nor cAdvisor reports GPU memory per process.
+- **Brought in by:** an exporter that reads DRM fdinfo per process and maps it to pods, or [GPU memory that Kubernetes counts](#gpu-memory-that-kubernetes-counts).
+
 ### Timings in the audit line
 
 - **What it is:** each request's audit line adds its duration, its wait for an engine, and its tokens, which the gateway's metrics count only in totals.

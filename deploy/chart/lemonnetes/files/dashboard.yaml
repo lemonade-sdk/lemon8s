@@ -7,13 +7,143 @@ spec:
     name: Lemonnetes
   duration: "1h"
   refreshInterval: "15s"
+  variables:
+    - kind: ListVariable
+      spec:
+        name: view
+        display:
+          name: View
+          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+        allowAllValue: false
+        allowMultiple: false
+        defaultValue: host
+        plugin:
+          kind: StaticListVariable
+          spec:
+            values:
+              - value: host
+                label: Host total
+              - value: serving
+                label: "Serving (shared)"
+              - value: "people|unattributed"
+                label: "People's work"
+              - value: "agents-supervised|agents-unattended|unattributed"
+                label: "Agents' work"
+              - value: system
+                label: Lemonnetes system
   panels:
+    cpu:
+      kind: Panel
+      spec:
+        display:
+          name: CPU
+          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"}"
+                  seriesNameFormat: "{{node}} {{scope}}"
+    memory:
+      kind: Panel
+      spec:
+        display:
+          name: Memory
+          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: bytes
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "l8s:scope_memory_bytes{scope=~\"$view\"}"
+                  seriesNameFormat: "{{node}} {{scope}}"
+    share:
+      kind: Panel
+      spec:
+        display:
+          name: Share of each host
+          description: "The View's scope as a share of each host's CPU and memory in use; Host total is all of it."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: percent-decimal
+              min: 0
+              max: 1
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"} / on (node) group_left () l8s:scope_cpu_cores:rate5m{scope=\"host\"}"
+                  seriesNameFormat: "{{node}} {{scope}} CPU"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "l8s:scope_memory_bytes{scope=~\"$view\"} / on (node) group_left () l8s:scope_memory_bytes{scope=\"host\"}"
+                  seriesNameFormat: "{{node}} {{scope}} memory"
+    request-mix:
+      kind: Panel
+      spec:
+        display:
+          name: "Serving's request mix"
+          description: "Through the gateway: the share of streamed requests in the last hour from agents, whose requests offer tools, and from chat. Lemonade's engines serve both at once, so Serving (shared) isn't split by them; one row reading None without streamed requests."
+        plugin:
+          kind: Table
+          spec:
+            density: compact
+            columnSettings:
+              - name: kind
+                header: Kind
+              - name: value
+                header: Share
+                format:
+                  unit: percent-decimal
+              - name: timestamp
+                hide: true
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "(sum by (kind) (increase(l8s_gateway_first_token_seconds_count[1h])) / scalar(sum(increase(l8s_gateway_first_token_seconds_count[1h]))) >= 0) or on () label_replace(vector(0), \"kind\", \"None: no streamed requests in the last hour\", \"\", \"\")"
     gpu-busy:
       kind: Panel
       spec:
         display:
           name: GPU busy
-          description: "How busy each host's AMD GPU is, from 0 to 100%; empty on a host without one."
+          description: "Whole host: how busy each AMD GPU is, from 0 to 100%, whatever runs on it; empty on a host without one."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -38,7 +168,7 @@ spec:
       spec:
         display:
           name: GPU memory used
-          description: "VRAM and GTT in use on each host's AMD GPU; on an APU, such as a Strix Halo, the models are in GTT. Empty on a host without one."
+          description: "Whole host: VRAM and GTT in use on each AMD GPU, by every process; on an APU, such as a Strix Halo, the models are in GTT. Empty on a host without one."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -64,61 +194,12 @@ spec:
                 spec:
                   query: node_drm_memory_gtt_used_bytes
                   seriesNameFormat: "{{instance}} {{card}} GTT"
-    cpu:
-      kind: Panel
-      spec:
-        display:
-          name: CPU busy
-          description: "How busy each host's CPUs are, on average."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: percent
-              min: 0
-              max: 100
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval])))"
-                  seriesNameFormat: "{{instance}}"
-    memory:
-      kind: Panel
-      spec:
-        display:
-          name: Memory used
-          description: "System memory in use on each host, by all its processes."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: bytes
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes
-                  seriesNameFormat: "{{instance}}"
     temperature:
       kind: Panel
       spec:
         display:
           name: CPU and GPU temperature
-          description: "The hottest sensor of each host's CPU and AMD GPU; empty on a host that reports none, as in a virtual machine."
+          description: "Whole host: the hottest sensor of each host's CPU and AMD GPU; empty on a host that reports none, as in a virtual machine."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -142,7 +223,7 @@ spec:
       spec:
         display:
           name: Power
-          description: "Watts each host's AMD GPU reports, which on an APU, such as a Strix Halo, is the whole chip's; empty on a host that reports none."
+          description: "Whole host: watts each AMD GPU reports, which on an APU, such as a Strix Halo, is the whole chip's; empty on a host that reports none."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -166,7 +247,7 @@ spec:
       spec:
         display:
           name: Nodes ready
-          description: "Nodes Ready, of all the cluster's nodes."
+          description: "The cluster: nodes Ready, of all the cluster's nodes."
         plugin:
           kind: StatChart
           spec:
@@ -193,7 +274,7 @@ spec:
       spec:
         display:
           name: Engines ready
-          description: "Engines control finds ready, of all the ModelDeployments; 0 of 0 before any is declared."
+          description: "Control: engines control finds ready, of all the ModelDeployments; 0 of 0 before any is declared."
         plugin:
           kind: StatChart
           spec:
@@ -220,7 +301,7 @@ spec:
       spec:
         display:
           name: Users and sessions
-          description: "Users, and sessions open or not yet ended, that control knows."
+          description: "Control: the Users, and sessions open or not yet ended, it knows, as counts."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -251,7 +332,7 @@ spec:
       spec:
         display:
           name: Nodes not ready
-          description: "Each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned."
+          description: "The cluster: each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned."
         plugin:
           kind: Table
           spec:
@@ -277,7 +358,7 @@ spec:
       spec:
         display:
           name: Engines not ready
-          description: "Each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready."
+          description: "Control: each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready."
         plugin:
           kind: Table
           spec:
@@ -305,7 +386,7 @@ spec:
       spec:
         display:
           name: Pods not ready
-          description: "Each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, such as CrashLoopBackOff; one row reading None when all are Ready."
+          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, such as CrashLoopBackOff; one row reading None when all are Ready."
         plugin:
           kind: Table
           spec:
@@ -335,7 +416,7 @@ spec:
       spec:
         display:
           name: Restarts
-          description: "Each pod there whose containers restarted in the last hour, and how many times; one row reading None when none did."
+          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers restarted in the last hour, and how many times; one row reading None when none did."
         plugin:
           kind: Table
           spec:
@@ -361,7 +442,7 @@ spec:
       spec:
         display:
           name: Model download
-          description: "The download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, its host, how long ago it started, how long it took, and how many Models are declared. Its progress per model is only in its log."
+          description: "Lemonnetes's pods: the download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, its host, how long ago it started, how long it took, and how many Models are declared. Progress per model is only in its log, until several hosts add a state per model."
         plugin:
           kind: Table
           spec:
@@ -412,7 +493,7 @@ spec:
       spec:
         display:
           name: Models declared
-          description: "Each Model the download Job fetches, by the name it's served as, with its recipe; one row reading None before any is declared."
+          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe; one row reading None before any is declared."
         plugin:
           kind: Table
           spec:
@@ -438,7 +519,7 @@ spec:
       spec:
         display:
           name: Tokens per second
-          description: "Tokens each engine generated, and prompt tokens it read, per second, as its answers report them; 0 while idle."
+          description: "Through the gateway: tokens each engine generated, and prompt tokens it read, per second, as its answers report them; 0 while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -469,7 +550,7 @@ spec:
       spec:
         display:
           name: Requests in each engine
-          description: "Requests each engine is running, up to engineParallel, and those waiting for a slot; 0 while idle."
+          description: "Through the gateway: requests each engine is running, up to engineParallel, and those waiting for a slot; 0 while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -493,7 +574,7 @@ spec:
       spec:
         display:
           name: Time to first token
-          description: "From a request's arrival at the gateway to the first event of its streamed answer, for agents, whose requests offer tools, and for chat, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: from a request's arrival at the gateway to the first event of its streamed answer, for agents, whose requests offer tools, and for chat, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -531,7 +612,7 @@ spec:
       spec:
         display:
           name: Requests by tags and outcome
-          description: "Requests per second through the gateway, by the tags of their key and how they ended: ok, cut, engine_error, or the code they were refused with; 0 while idle."
+          description: "Through the gateway: requests per second, by the tags of their key and how they ended: ok, cut, engine_error, or the code they were refused with; 0 while idle."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -555,7 +636,7 @@ spec:
       spec:
         display:
           name: Wait for an engine
-          description: "How long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes; a request that waits 30 s is refused as engine_busy instead. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes; a request that waits 30 s is refused as engine_busy instead. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -593,7 +674,7 @@ spec:
       spec:
         display:
           name: Time to answer
-          description: "From a request's arrival at the gateway to the end of its engine's answer, by route, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: from a request's arrival at the gateway to the end of its engine's answer, by route, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -631,7 +712,7 @@ spec:
       spec:
         display:
           name: Control
-          description: "Whether control's watches of the API server are current; while stale, the gateway refuses every request."
+          description: "The gateway: whether control's watches of the API server are current; while stale, it refuses every request."
         plugin:
           kind: StatChart
           spec:
@@ -661,7 +742,7 @@ spec:
       spec:
         display:
           name: Request bodies held
-          description: "Bytes of request bodies the gateway holds, twice each body's length, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
+          description: "The gateway: bytes of request bodies it holds, twice each body's length, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -692,7 +773,7 @@ spec:
       spec:
         display:
           name: Models loaded
-          description: "Models each Lemonade has loaded; 0 before its first request."
+          description: "Lemonade's report: the models each Lemonade has loaded; 0 before its first request."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -711,91 +792,12 @@ spec:
                 spec:
                   query: "sum by (engine_service) (lemonade_loaded_models)"
                   seriesNameFormat: "{{engine_service}}"
-    lemonade-memory:
-      kind: Panel
-      spec:
-        display:
-          name: Memory Lemonade reports
-          description: "System memory in use on each Lemonade's host, and its first GPU's memory, VRAM and, on an APU, GTT, as Lemonade reports them; the GPU's line is empty on a host without one."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: bytes
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (engine_service) (lemonade_memory_used_gb) * 2^30"
-                  seriesNameFormat: "{{engine_service}} system"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (engine_service) (lemonade_vram_used_gb) * 2^30"
-                  seriesNameFormat: "{{engine_service}} GPU"
-    model-speed:
-      kind: Panel
-      spec:
-        display:
-          name: Generation speed by engine
-          description: "Tokens per second each engine generated in its latest answer, as Lemonade reports it; it holds until the next answer, and is empty before the first."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_model_tokens_per_second)"
-                  seriesNameFormat: "{{model_name}}"
-    model-first-token:
-      kind: Panel
-      spec:
-        display:
-          name: First token by engine
-          description: "Time to first token of each engine's latest answer, from the request's arrival at Lemonade, as Lemonade reports it; it holds until the next answer, and is empty before the first."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: seconds
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_model_time_to_first_token_seconds)"
-                  seriesNameFormat: "{{model_name}}"
     prompt-cache:
       kind: Panel
       spec:
         display:
           name: Prompt cache hits
-          description: "Of the prompt tokens each engine read, the share it took from its prompt cache, over 5 minutes and over 24 hours. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without requests."
+          description: "Lemonade's report: of the prompt tokens each engine read, the share it took from its prompt cache, over 5 minutes and over 24 hours. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -822,12 +824,12 @@ spec:
                 spec:
                   query: "sum by (model_name) (rate(lemonade_model_cache_tokens_total[24h])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[24h])) >= 0"
                   seriesNameFormat: "{{model_name}} over 24 h"
-    slots:
+    model-speed:
       kind: Panel
       spec:
         display:
-          name: Busy slots and deferred requests
-          description: "For each llama.cpp engine, the slots busy in each decode step, on average, and the requests it deferred because every slot was busy; empty for other engines."
+          name: Generation speed by engine
+          description: "Lemonade's report: tokens per second each engine generated in its latest answer within a day, held through a restart of Lemonade; empty after a day without answers."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -844,14 +846,62 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode)"
+                  query: "max by (model_name) (last_over_time(lemonade_model_tokens_per_second[24h]))"
+                  seriesNameFormat: "{{model_name}}"
+    model-first-token:
+      kind: Panel
+      spec:
+        display:
+          name: First token by engine
+          description: "Lemonade's report: time to first token of each engine's latest answer within a day, from the request's arrival at Lemonade, held through a restart of Lemonade; empty after a day without answers."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: seconds
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max by (model_name) (last_over_time(lemonade_model_time_to_first_token_seconds[24h]))"
+                  seriesNameFormat: "{{model_name}}"
+    slots:
+      kind: Panel
+      spec:
+        display:
+          name: Busy slots and deferred requests
+          description: "Lemonade's report: for each llama.cpp engine, the slots busy in each decode step on average since its last start, held through a restart, and the requests it's deferring now because every slot is busy; empty for other engines, and after a day without an engine loaded."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max by (model_name) (last_over_time(lemonade_llamacpp_n_busy_slots_per_decode[24h]))"
                   seriesNameFormat: "{{model_name}} busy slots"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (lemonade_llamacpp_requests_deferred)"
+                  query: "max by (model_name) (lemonade_llamacpp_requests_deferred or 0 * last_over_time(lemonade_llamacpp_requests_deferred[24h]))"
                   seriesNameFormat: "{{model_name}} deferred"
   layouts:
     - kind: Grid
@@ -866,33 +916,45 @@ spec:
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/gpu-busy"
+              "$ref": "#/spec/panels/cpu"
           - x: 12
             "y": 0
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/gpu-memory"
+              "$ref": "#/spec/panels/memory"
           - x: 0
             "y": 8
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/cpu"
+              "$ref": "#/spec/panels/share"
           - x: 12
             "y": 8
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/memory"
+              "$ref": "#/spec/panels/request-mix"
           - x: 0
             "y": 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/gpu-busy"
+          - x: 12
+            "y": 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/gpu-memory"
+          - x: 0
+            "y": 24
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/temperature"
           - x: 12
-            "y": 16
+            "y": 24
             width: 12
             height: 8
             content:
@@ -1031,7 +1093,7 @@ spec:
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/lemonade-memory"
+              "$ref": "#/spec/panels/prompt-cache"
           - x: 0
             "y": 8
             width: 12
@@ -1045,12 +1107,6 @@ spec:
             content:
               "$ref": "#/spec/panels/model-first-token"
           - x: 0
-            "y": 16
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/prompt-cache"
-          - x: 12
             "y": 16
             width: 12
             height: 8

@@ -1,5 +1,5 @@
-# One Prometheus, its operator, node-exporter on every host, and kube-state-metrics, for
-# Lemonnetes's dashboard alone.
+# One Prometheus, its operator, node-exporter on every host, kube-state-metrics, and the
+# kubelets' cAdvisor, for Lemonnetes's dashboard alone.
 defaultRules:
   create: false
 alertmanager:
@@ -9,7 +9,54 @@ grafana:
 kubeStateMetrics:
   enabled: true
 kubelet:
-  enabled: false
+  enabled: true
+  serviceMonitor:
+    # cAdvisor alone, for the CPU and memory of whole pods in Lemonnetes's namespaces, Coder's,
+    # its workspaces', and Open WebUI's.
+    kubelet: false
+    probes: false
+    resource: false
+    cAdvisor: true
+    cAdvisorInterval: 15s
+    cAdvisorMetricRelabelings:
+      - sourceLabels: [__name__]
+        regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes
+        action: keep
+      # A pod's own cgroup, which holds all its containers, has no container or image.
+      - sourceLabels: [container, image, pod]
+        regex: ;;.+
+        action: keep
+      - sourceLabels: [namespace]
+        regex: lemonade|monitoring|coder|agents|open-webui(-.+)?
+        action: keep
+      - sourceLabels: [id]
+        regex: .*pod([0-9a-f]{8})[_-]([0-9a-f]{4})[_-]([0-9a-f]{4})[_-]([0-9a-f]{4})[_-]([0-9a-f]{12})(\.slice)?
+        targetLabel: uid
+        replacement: $1-$2-$3-$4-$5
+      # Workspaces' and Open WebUI's pod names, and Open WebUI's namespaces, can name a person:
+      # each is classified here, and keeps only its UID, before Prometheus stores it.
+      - sourceLabels: [namespace]
+        regex: monitoring|coder
+        targetLabel: scope
+        replacement: system
+      - sourceLabels: [namespace]
+        regex: agents
+        targetLabel: scope
+        replacement: agents-supervised
+      - sourceLabels: [namespace]
+        regex: open-webui(-.+)?
+        targetLabel: scope
+        replacement: people
+      - sourceLabels: [namespace]
+        regex: agents|open-webui(-.+)?
+        targetLabel: pod
+        replacement: ""
+      - sourceLabels: [namespace]
+        regex: open-webui(-.+)?
+        targetLabel: namespace
+        replacement: open-webui
+      - regex: __name__|namespace|pod|uid|scope|node
+        action: labelkeep
 kubeApiServer:
   enabled: false
 kubeControllerManager:
@@ -35,6 +82,9 @@ prometheusOperator:
 prometheus:
   serviceAccount:
     createTokenSecret: false
+  # Scrapes the kubelets with Prometheus's own service account token, rather than a token Secret.
+  controlPlaneScrapeClass:
+    enabled: true
   # Only Perses, and Prometheus scraping itself, reach Prometheus.
   networkPolicy:
     enabled: true
@@ -91,6 +141,9 @@ kube-state-metrics:
   image:
     sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
   namespaces: lemonade,monitoring
+  # For the recording rules that tell Lemonade from the gateway, and a sandbox's caller.
+  metricLabelsAllowlist:
+    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.io/caller-kind]
   collectors:
     - nodes
     - pods

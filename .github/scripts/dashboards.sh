@@ -23,6 +23,19 @@ done
 jq -r '.spec.panels | to_entries[] | .key as $panel | .value.spec.plugin.kind as $kind | .value.spec.queries[] | "\($panel)\t\($kind)\t\(.spec.plugin.spec.query)"' \
   "$RUNNER_TEMP/dashboard.json" | tr -d '\r' > "$RUNNER_TEMP/queries.tsv"
 [ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -c '^ *query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
+# A query that reads the View is checked once for each of its values.
+jq -r '.spec.variables[] | select(.spec.name == "view") | .spec.plugin.spec.values[].value' "$RUNNER_TEMP/dashboard.json" |
+  tr -d '\r' > "$RUNNER_TEMP/views.txt"
+[ "$(grep -c . "$RUNNER_TEMP/views.txt")" = 5 ]
+while IFS=$'\t' read -r panel kind query; do
+  if [[ $query == *"\$view"* ]]; then
+    while read -r view; do
+      printf '%s\t%s\t%s\n' "$panel" "$kind" "${query//\$view/$view}"
+    done < "$RUNNER_TEMP/views.txt"
+  else
+    printf '%s\t%s\t%s\n' "$panel" "$kind" "$query"
+  fi
+done < "$RUNNER_TEMP/queries.tsv" > "$RUNNER_TEMP/checks.tsv"
 prometheus=$perses/proxy/globaldatasources/prometheus/api/v1
 
 # The tables of what's wrong hold one row reading None on a healthy cluster, as CI's is once the stack is up.
@@ -30,13 +43,13 @@ healthy='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
 # A runner has no AMD GPU, so node-exporter's drm collector and Lemonade find none to report, and no sensors for
 # hwmon's; whether a container restarted within the hour depends on the run; and with no request since Prometheus
 # started, as in CI, a percentile or a share of requests has nothing to divide.
-any='node_drm_|node_hwmon_|lemonade_vram_used_gb|kube_pod_container_status_restarts_total|histogram_quantile|lemonade_model_cache_tokens_total'
+any='node_drm_|node_hwmon_|kube_pod_container_status_restarts_total|histogram_quantile|lemonade_model_cache_tokens_total'
 
 while IFS=$'\t' read -r panel kind query; do
   found=
   # Every metric a query reads must be one Prometheus knows, so an empty answer can't hide a misspelled name.
-  if ! [[ $query =~ node_drm_|node_hwmon_|lemonade_vram_used_gb ]]; then
-    grep -oE '\b(kube|node|l8s|lemonade)_[A-Za-z0-9_]+' <<< "$query" | sort -u > "$RUNNER_TEMP/metrics.txt"
+  if ! [[ $query =~ node_drm_|node_hwmon_ ]]; then
+    { grep -oE '\b(kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+' <<< "$query" || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
     while read -r metric; do
       known=false
       for _ in $(seq 60); do
@@ -45,6 +58,11 @@ while IFS=$'\t' read -r panel kind query; do
             known=true
           fi
         done
+        # Or it was stored within a day, as a held value's metric is while its engine isn't loaded.
+        if curl -fsS -G --data-urlencode "match[]={__name__=\"$metric\"}" --data-urlencode "start=$(($(date +%s) - 86400))" \
+          "$prometheus/series" | jq -e '.data | length > 0' >/dev/null; then
+          known=true
+        fi
         [ "$known" = true ] && break
         sleep 5
       done
@@ -77,4 +95,20 @@ while IFS=$'\t' read -r panel kind query; do
     exit 1
   fi
   echo "$panel: $found series for $query"
-done < "$RUNNER_TEMP/queries.tsv"
+done < "$RUNNER_TEMP/checks.tsv"
+
+# Every pod in the namespaces cAdvisor keeps has a scope, and no workspace's pod name was stored.
+for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:pod_scope' \
+  'container_memory_working_set_bytes{namespace=~"agents|open-webui", pod!=""}'; do
+  for _ in $(seq 60); do
+    answer=$(curl -fsS --data-urlencode "query=$check" "$prometheus/query") || answer='{}'
+    jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null && break
+    sleep 5
+  done
+  jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null ||
+    { echo "$(jq '.data.result | length' <<< "$answer") series for $check"; exit 1; }
+done
+if [ -n "$(kubectl -n agents get pods -o name 2>/dev/null)" ]; then
+  answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query")
+  jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
+fi

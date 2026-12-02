@@ -1,0 +1,44 @@
+groups:
+  # The CPU and memory of each host, and of the work on it by scope: serving (Lemonade and its engines), people's work, agents' work, supervised or unattended, unattributed work, and Lemonnetes's system, for the dashboard's View.
+  - name: l8s-scopes
+    rules:
+      - record: l8s:host_cpu_cores:rate5m
+        expr: sum by (node) (label_replace(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m]), "node", "$1", "instance", "(.+)"))
+      - record: l8s:host_memory_bytes
+        expr: sum by (node) (label_replace(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes, "node", "$1", "instance", "(.+)"))
+      # Pods cAdvisor's relabeling didn't classify by namespace: a tool sandbox by its caller's kind, Lemonade and its engines as serving, and the rest as system.
+      - record: l8s:pod_scope
+        expr: |
+          label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="person"}), "scope", "people", "", "")
+          or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="agent-supervised"}), "scope", "agents-supervised", "", "")
+          or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind="agent-unattended"}), "scope", "agents-unattended", "", "")
+          or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_io_caller_kind!=""}), "scope", "unattributed", "", "")
+          or on (uid) label_replace(max by (uid) (kube_pod_labels{label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="lemonade"}), "scope", "serving", "", "")
+          or on (uid) label_replace(max by (uid) (kube_pod_labels), "scope", "system", "", "")
+      # Every scope on every host, at 0 where nothing runs, beside the host's own.
+      - record: l8s:scope_cpu_cores:rate5m
+        expr: |
+          sum by (node, scope) (
+            rate(container_cpu_usage_seconds_total{scope!=""}[5m])
+            or rate(container_cpu_usage_seconds_total{scope=""}[5m]) * on (uid) group_left (scope) l8s:pod_scope
+          )
+          or on (node, scope) label_replace(l8s:host_cpu_cores:rate5m, "scope", "host", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "serving", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "people", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "agents-supervised", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "agents-unattended", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "unattributed", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "system", "", "")
+      - record: l8s:scope_memory_bytes
+        expr: |
+          sum by (node, scope) (
+            container_memory_working_set_bytes{scope!=""}
+            or container_memory_working_set_bytes{scope=""} * on (uid) group_left (scope) l8s:pod_scope
+          )
+          or on (node, scope) label_replace(l8s:host_memory_bytes, "scope", "host", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "serving", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "people", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "agents-supervised", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "agents-unattended", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "unattributed", "", "")
+          or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "system", "", "")
