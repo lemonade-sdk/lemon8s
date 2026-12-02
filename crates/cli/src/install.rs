@@ -102,8 +102,13 @@ fn render_gid() -> Result<u32, String> {
         })
 }
 
-/// The install's steps; `settings` gives the namespace, release, chart, and cluster.
-pub fn plan(host: &Host, options: &Options, settings: &Settings) -> Result<Plan, String> {
+/// The install's steps, and the settings they install for, which reach the cluster through
+/// the kubeconfig the steps leave; `settings` gives the namespace, release, chart, and cluster.
+pub fn plan(
+    host: &Host,
+    options: &Options,
+    settings: &Settings,
+) -> Result<(Plan, Settings), String> {
     let mut chart = settings.chart.clone().ok_or(
         "name the chart with --chart: deploy/chart/lemonnetes in a clone of the repository, or a released one",
     )?;
@@ -166,6 +171,8 @@ pub fn plan(host: &Host, options: &Options, settings: &Settings) -> Result<Plan,
     let installed = Settings {
         kubeconfig: file.kubeconfig.clone(),
         context: file.context.clone(),
+        chart: Some(chart.clone()),
+        file: file.clone(),
         ..settings.clone()
     };
     steps.extend(chart_steps(
@@ -174,7 +181,7 @@ pub fn plan(host: &Host, options: &Options, settings: &Settings) -> Result<Plan,
         options,
         host.render_gid.filter(|_| !cpu),
     ));
-    Ok(Plan(steps))
+    Ok((Plan(steps), installed))
 }
 
 /// The device plugin with `render_gid`, else Lemonade on the CPU, and the chart, on the cluster
@@ -363,7 +370,9 @@ mod tests {
         };
         golden(
             "install-linux",
-            &plan(&linux(), &options, &linux_settings(local_chart())).unwrap(),
+            &plan(&linux(), &options, &linux_settings(local_chart()))
+                .unwrap()
+                .0,
         );
     }
 
@@ -385,7 +394,7 @@ mod tests {
         };
         golden(
             "install-linux-cpu",
-            &plan(&host, &options, &linux_settings(released)).unwrap(),
+            &plan(&host, &options, &linux_settings(released)).unwrap().0,
         );
     }
 
@@ -402,7 +411,7 @@ mod tests {
         };
         golden(
             "install-no-k3s",
-            &plan(&linux(), &options, &linux_settings(flags)).unwrap(),
+            &plan(&linux(), &options, &linux_settings(flags)).unwrap().0,
         );
     }
 
@@ -425,8 +434,24 @@ mod tests {
         );
         golden(
             "install-windows",
-            &plan(&host, &options, &settings).unwrap(),
+            &plan(&host, &options, &settings).unwrap().0,
         );
+    }
+
+    #[test]
+    fn the_steps_after_k3s_reach_the_cluster_through_its_kubeconfig() {
+        let elsewhere = Flags {
+            kubeconfig: Some(PathBuf::from("/home/ana/kind.yaml")),
+            context: Some("kind-other".to_owned()),
+            ..local_chart()
+        };
+        let (_, installed) =
+            plan(&linux(), &Options::default(), &linux_settings(elsewhere)).unwrap();
+        assert_eq!(
+            installed.kubeconfig,
+            Some(Path::new("/home/ana/.config/l8s").join("kubeconfig"))
+        );
+        assert_eq!(installed.context, None);
     }
 
     #[test]

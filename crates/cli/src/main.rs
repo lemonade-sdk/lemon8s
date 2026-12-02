@@ -273,11 +273,11 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 gateway_image,
                 image_archive,
             };
-            let plan = install::plan(&Host::this(&options)?, &options, &settings)?;
+            let (plan, installed) = install::plan(&Host::this(&options)?, &options, &settings)?;
             if dry_run {
                 print!("{plan}");
             } else {
-                plan.run(&settings).await?;
+                plan.run(&installed).await?;
                 eprintln!(
                     "l8s: installed. Add a person with l8s user add <name>, give them a key with l8s key create --user <name>, and connect apps with l8s env."
                 );
