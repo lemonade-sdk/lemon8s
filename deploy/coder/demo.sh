@@ -183,8 +183,14 @@ if [ "$issuer" != "$namespace" ]; then
   (umask 077 && kubectl config view --raw -o json |
     jq -b '.users[].user += {"as": "lemon8s-demo", "as-groups": ["lemon8s:operators"]}' > .demo/operator.json)
   if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
-    kubectl -n agents get secret "lemon8s-key-$ana_id" -o jsonpath='{.data.key}' | base64 -d |
-      KUBECONFIG=.demo/operator.json "$lemon8s" -n "$issuer" session close
+    # Its Session may be gone already: expired, closed by hand, or closed by a run that stopped before the new key.
+    old=$(kubectl -n agents get secret "lemon8s-key-$ana_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+    session=$(kubectl -n "$issuer" get session "$old" --ignore-not-found -o name)
+    if [ -n "$session" ]; then
+      KUBECONFIG=.demo/operator.json "$lemon8s" -n "$issuer" session close "$old"
+    else
+      echo "The old key's Session in $issuer was already gone"
+    fi
   fi
   key=$(KUBECONFIG=.demo/operator.json "$lemon8s" -n "$namespace" session create --user ana --expires 30d)
   kubectl -n agents delete secret "lemon8s-key-$ana_id" --ignore-not-found
