@@ -189,6 +189,8 @@ Control defines four custom resources:
 - a **Model**: Lemonade's definition of a model, with each file's pin;
 - a **ModelDeployment**: an engine, a model served for one label.
 
+The API server refuses any change to a ModelDeployment, and to a Model's source, checkpoints, or approvals, so no engine's label changes while it holds a prompt cache: a new label is a new engine.
+
 ### A gateway of lemon8s's own (on main)
 
 lemon8s's decisions read its own Users and Sessions, and no existing proxy made them without a plugin of lemon8s's own. Checked:

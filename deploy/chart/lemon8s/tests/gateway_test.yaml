@@ -180,7 +180,7 @@ tests:
           value:
             node: node-a
             model: lemonade-qwen3-0.6b-6791c231
-            trustedFor: [legal, finance]
+            trustedFor: [finance, legal]
             engineService: {name: lemonade-lemonade}
 
   - it: makes a new Model and new ModelDeployments when a pin changes, since neither can change in place
@@ -255,7 +255,7 @@ tests:
           value: lemonade-qwen3-0.6b-6791c231
         documentIndex: 1
 
-  - it: keeps an engine's name when its tags or its model's approvals are only reordered or repeated
+  - it: keeps an engine's name and spec when its tags or its model's approvals are only reordered or repeated, since neither can change in place
     template: engines.yaml
     set:
       models:
@@ -280,6 +280,10 @@ tests:
       - equal:
           path: metadata.name
           value: lemonade-finance-0110d17a
+        documentIndex: 1
+      - equal:
+          path: spec.trustedFor
+          value: [finance]
         documentIndex: 1
 
   - it: gives two models whose names differ only in case objects of their own

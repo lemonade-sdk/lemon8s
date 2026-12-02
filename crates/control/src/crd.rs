@@ -78,8 +78,8 @@ pub struct SessionSpec {
     printcolumn = r#"{"name":"Ready","type":"string","jsonPath":".status.conditions[?(@.type==\"Ready\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self.node == oldSelf.node && self.model == oldSelf.model")
-    .message("node and model are immutable: create a new ModelDeployment"))]
+#[x_kube(validation = Rule::new("self == oldSelf")
+    .message("a ModelDeployment never changes: create a new one"))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelDeploymentSpec {
     /// The Node of this cluster the engine runs on.
@@ -123,8 +123,8 @@ pub struct ServiceRef {
     printcolumn = r#"{"name":"Approved","type":"string","jsonPath":".spec.approvedFor"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-#[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints")
-    .message("source and checkpoints are immutable: create a new Model"))]
+#[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor")
+    .message("source, checkpoints, and approvedFor are immutable: create a new Model"))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     /// The model name clients request, and the `NAME` Lemonade registers it under (`user.NAME`,
