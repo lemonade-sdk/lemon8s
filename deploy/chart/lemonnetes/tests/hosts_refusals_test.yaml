@@ -185,3 +185,14 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "hosts host.a and host-a would share the name host-a"
+
+  - it: refuses a host whose Node name would give its Lemonade the gateway's name
+    set:
+      hosts:
+        - {node: Gateway, devices: null}
+        - {node: host-b, devices: null}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-b}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host Gateway would name its Lemonade lemonade-gateway, the gateway's own name"

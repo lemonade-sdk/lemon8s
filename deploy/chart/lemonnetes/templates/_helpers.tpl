@@ -176,6 +176,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- fail (printf "hosts %s and %s would share the name %s in their objects' names; Node names that differ only in case or punctuation can't both be hosts" (get $suffixes $suffix) .node $suffix) }}
 {{- end }}
 {{- $_ := set $suffixes $suffix .node }}
+{{- if eq $suffix "gateway" }}
+{{- fail (printf "host %s would name its Lemonade %s-gateway, the gateway's own name; a Node named gateway can't be a host" .node $.Release.Name) }}
+{{- end }}
 {{- $service := printf "%s-lemonade-%s" $.Release.Name $suffix }}
 {{- if gt (len $service) 63 }}
 {{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" .node $service) }}
