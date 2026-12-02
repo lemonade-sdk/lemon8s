@@ -131,6 +131,12 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-start
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'isn''t there yet, so nothing stops"; continue; \}'
+        documentSelector:
+          path: metadata.name
+          value: lemonade-stop
 
   - it: on a first install, stops nothing and starts every host
     template: scale.yaml
