@@ -1,4 +1,4 @@
-{{- if (.Values.metrics).dashboard }}
+{{- if and .Values.gateway.enabled ((.Values.metrics).dashboard) }}
 {{- $dashboard := .Files.Get "files/dashboard.yaml" | fromYaml }}
 {{- if hasKey $dashboard "Error" }}
 {{- fail (printf "files/dashboard.yaml doesn't parse: %s" $dashboard.Error) }}
