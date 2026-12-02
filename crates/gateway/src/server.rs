@@ -288,6 +288,12 @@ impl Gateway {
                 .map(|text| (service.as_str(), text))
         }))
         .await;
+        let answered: Vec<(&str, bool)> = services
+            .iter()
+            .zip(&scraped)
+            .map(|(service, read)| (service.as_str(), read.is_some()))
+            .collect();
+        self.metrics.lemonade_scraped(&answered);
         let scraped: Vec<(&str, &str)> = scraped
             .iter()
             .flatten()
@@ -1438,6 +1444,8 @@ mod tests {
             for queried in dashboard
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .filter(|word| engines && word.starts_with("l8s_gateway_"))
+                // Known only once Prometheus has scraped the relay.
+                .filter(|word| *word != "l8s_gateway_lemonade_scrape_ok")
             {
                 assert!(text.contains(queried), "the dashboard queries {queried}");
             }
@@ -1614,6 +1622,52 @@ mod tests {
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_gateway_says_whether_each_lemonade_answered_its_last_relay() {
+        let (gateway, engine) = gateway_and_engine(control().0).await;
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = engine.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 19\r\n\r\nlemonade_server_up 1")
+                .await
+                .unwrap();
+        });
+        let get = |path: &str| Request::get(path).body(Empty::<Bytes>::new()).unwrap();
+        let reached = || async {
+            let response = gateway.metrics(&get("/metrics"), None).await;
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            String::from_utf8(body.to_vec())
+                .unwrap()
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix(
+                        r#"l8s_gateway_lemonade_scrape_ok{engine_service="lemonade-lemonade"} "#,
+                    )
+                })
+                .map(str::to_owned)
+        };
+        assert_eq!(reached().await, None, "before any relay");
+        assert_eq!(
+            gateway
+                .metrics(&get("/metrics/lemonade"), None)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        served.await.unwrap();
+        assert_eq!(reached().await.as_deref(), Some("1"));
+        assert_eq!(
+            gateway
+                .metrics(&get("/metrics/lemonade"), None)
+                .await
+                .status(),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(reached().await.as_deref(), Some("0"));
     }
 
     #[tokio::test]

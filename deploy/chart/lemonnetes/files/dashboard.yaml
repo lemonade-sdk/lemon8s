@@ -905,6 +905,36 @@ spec:
                 spec:
                   query: "max by (model_name) (lemonade_llamacpp_requests_deferred or 0 * last_over_time(lemonade_llamacpp_requests_deferred[24h]))"
                   seriesNameFormat: "{{model_name}} deferred"
+    lemonade-reachable:
+      kind: Panel
+      spec:
+        display:
+          name: Lemonade reachable
+          description: "The gateway: whether it read every engine Service's Lemonade at its last relay of their metrics; the alert L8sLemonadeUnreachable names one it hasn't reached for 5 minutes."
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            mappings:
+              - kind: Value
+                spec:
+                  value: "1"
+                  result:
+                    value: reachable
+                    color: "#2e7d32"
+              - kind: Value
+                spec:
+                  value: "0"
+                  result:
+                    value: unreachable
+                    color: "#c62828"
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "min(l8s_gateway_lemonade_scrape_ok)"
   layouts:
     - kind: Grid
       spec:
@@ -1114,3 +1144,9 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/slots"
+          - x: 12
+            "y": 16
+            width: 6
+            height: 8
+            content:
+              "$ref": "#/spec/panels/lemonade-reachable"

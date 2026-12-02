@@ -32,3 +32,11 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $value | humanize }} requests a second in {{ $labels.namespace }} came with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key."
+      # The gateway couldn't read an engine Service's Lemonade at each relay for 5 minutes: Lemonade is down, restarting for longer than a download, or refusing the gateway's key.
+      - alert: L8sLemonadeUnreachable
+        expr: min by (namespace, engine_service) (l8s_gateway_lemonade_scrape_ok) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway in {{ $labels.namespace }} hasn't reached Lemonade behind {{ $labels.engine_service }} for 5 minutes."

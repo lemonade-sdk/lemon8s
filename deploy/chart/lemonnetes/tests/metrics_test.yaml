@@ -152,6 +152,9 @@ tests:
           path: spec.groups[0].rules[3].alert
           value: L8sInvalidKeys
       - equal:
+          path: spec.groups[0].rules[4].alert
+          value: L8sLemonadeUnreachable
+      - equal:
           path: spec.groups[1].name
           value: l8s-scopes
       - equal:

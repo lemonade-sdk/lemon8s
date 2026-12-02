@@ -2,7 +2,7 @@
 //! tags, outcome, and engine, and never a person, key, session, request, prompt, or answer. Beside
 //! them, Lemonade's own, relayed with only the labels that name a model or an engine's kind.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use prometheus_client::encoding::EncodeLabelSet;
@@ -75,6 +75,11 @@ struct EngineName {
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct EngineService {
+    engine_service: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct RouteName {
     route: &'static str,
 }
@@ -116,108 +121,110 @@ pub struct Metrics {
     users: Family<[(&'static str, &'static str); 0], Gauge>,
     sessions: Family<[(&'static str, &'static str); 0], Gauge>,
     certificate_expires: Family<[(&'static str, &'static str); 0], Gauge>,
+    lemonade_scraped: Family<EngineService, Gauge>,
 }
 
 impl Default for Metrics {
     fn default() -> Self {
-        let requests = Family::<Answered, Counter>::default();
-        let tokens = Family::<Tokens, Counter>::default();
         let first_token: Family<Client, Histogram, fn() -> Histogram> =
             Family::new_with_constructor(|| Histogram::new(FIRST_TOKEN_BUCKETS));
-        let engine_requests = Family::<Engine, Gauge>::default();
-        let engine_wait: Family<EngineName, Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS));
-        let duration: Family<RouteName, Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS));
         // At zero from the start, so a rate counts the first requests too.
         for kind in ["agent", "chat"] {
             drop(first_token.get_or_create(&Client { kind }));
         }
-        let control_current = Gauge::default();
-        let bodies_held = Gauge::default();
-        let body_budget = Gauge::default();
-        let users = Family::default();
-        let sessions = Family::default();
-        let certificate_expires = Family::default();
-        let mut root = Registry::default();
-        root.register("l8s_users", "Users control knows", users.clone());
+        let metrics = Self {
+            registry: Registry::default(),
+            requests: Family::default(),
+            tokens: Family::default(),
+            first_token,
+            engine_requests: Family::default(),
+            engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
+            duration: Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS)),
+            control_current: Gauge::default(),
+            bodies_held: Gauge::default(),
+            body_budget: Gauge::default(),
+            users: Family::default(),
+            sessions: Family::default(),
+            certificate_expires: Family::default(),
+            lemonade_scraped: Family::default(),
+        };
+        metrics.registered()
+    }
+}
+
+impl Metrics {
+    /// The metrics with each family in the registry.
+    fn registered(mut self) -> Self {
+        let root = &mut self.registry;
+        root.register("l8s_users", "Users control knows", self.users.clone());
         root.register(
             "l8s_sessions",
             "Sessions control knows, open or not yet ended",
-            sessions.clone(),
+            self.sessions.clone(),
         );
         let registry = root.sub_registry_with_prefix("l8s_gateway");
         registry.register(
             "requests",
             "Requests by route, the tags of their key, and how they ended: ok, cut, engine_error, or the refusal's code",
-            requests.clone(),
+            self.requests.clone(),
         );
         registry.register(
             "tokens",
             "Prompt and completion tokens each engine reported in its answers",
-            tokens.clone(),
+            self.tokens.clone(),
         );
         registry.register_with_unit(
             "first_token",
             "Time from a request's arrival to the first event of its streamed answer, for agents (requests with tools) and chat",
             Unit::Seconds,
-            first_token.clone(),
+            self.first_token.clone(),
         );
         registry.register(
             "engine_requests",
             "Requests each engine is running, and those waiting for it",
-            engine_requests.clone(),
+            self.engine_requests.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
             "Time each request admitted to an engine waited for one of its slots",
             Unit::Seconds,
-            engine_wait.clone(),
+            self.engine_wait.clone(),
         );
         registry.register_with_unit(
             "request_duration",
             "Time from a request's arrival to the end of the answer its engine gave, by route",
             Unit::Seconds,
-            duration.clone(),
+            self.duration.clone(),
         );
         registry.register(
             "control_current",
             "1 while control's watches are current enough to decide from, and 0 while it refuses every request",
-            control_current.clone(),
+            self.control_current.clone(),
         );
         registry.register_with_unit(
             "bodies_held",
             "Bytes of request bodies held against the budget, twice each body's length, from before it's read until it's sent",
             Unit::Bytes,
-            bodies_held.clone(),
+            self.bodies_held.clone(),
         );
         registry.register_with_unit(
             "body_budget",
             "The bytes of request bodies the gateway holds at once, past which a request waits and then is refused as gateway_busy",
             Unit::Bytes,
-            body_budget.clone(),
+            self.body_budget.clone(),
+        );
+        registry.register(
+            "lemonade_scrape_ok",
+            "1 if the gateway read each engine Service's Lemonade metrics at the last relay, 0 if not",
+            self.lemonade_scraped.clone(),
         );
         registry.register_with_unit(
             "certificate_expiration_timestamp",
             "When the certificate the gateway serves expires, in seconds since the Unix epoch",
             Unit::Seconds,
-            certificate_expires.clone(),
+            self.certificate_expires.clone(),
         );
-        Self {
-            registry: root,
-            requests,
-            tokens,
-            first_token,
-            engine_requests,
-            engine_wait,
-            duration,
-            control_current,
-            bodies_held,
-            body_budget,
-            users,
-            sessions,
-            certificate_expires,
-        }
+        self
     }
 }
 
@@ -251,6 +258,18 @@ impl Metrics {
                 engine: engine.to_owned(),
             })
             .observe(waited.as_secs_f64());
+    }
+
+    /// Whether each engine Service's Lemonade answered the last relay, and no others.
+    pub fn lemonade_scraped(&self, services: &[(&str, bool)]) {
+        self.lemonade_scraped.clear();
+        for (service, answered) in services {
+            self.lemonade_scraped
+                .get_or_create(&EngineService {
+                    engine_service: (*service).to_owned(),
+                })
+                .set(i64::from(*answered));
+        }
     }
 
     pub fn duration(&self, route: &'static str, took: Duration) {
@@ -359,9 +378,11 @@ struct Relayed<'a> {
 
 /// Lemonade's metrics, as each engine Service in `scraped` served them in Prometheus's text
 /// format, merged by family, each sample with its `engine_service` and only the labels in
-/// `LEMONADE_LABELS`. A sample that doesn't parse is left out.
+/// `LEMONADE_LABELS`. A sample that doesn't parse is left out, and so is one whose series, with
+/// only those labels, an earlier sample already gave.
 pub fn relay(scraped: &[(&str, &str)]) -> String {
     let mut families: BTreeMap<&str, Relayed> = BTreeMap::new();
+    let mut series = BTreeSet::new();
     for (service, text) in scraped {
         for line in text.lines() {
             if let Some(comment) = line.strip_prefix("# ") {
@@ -380,9 +401,13 @@ pub fn relay(scraped: &[(&str, &str)]) -> String {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let Some((name, sample)) = relabeled(line, service) else {
+            let Some((name, labeled, value)) = relabeled(line, service) else {
                 continue;
             };
+            if !series.insert(labeled.clone()) {
+                continue;
+            }
+            let sample = format!("{labeled}{value}");
             let typed = |family: &str| families.get(family).is_some_and(|f| f.kind.is_some());
             let family = if typed(name) {
                 name
@@ -410,11 +435,12 @@ pub fn relay(scraped: &[(&str, &str)]) -> String {
     text
 }
 
-/// A sample's metric name, and the sample with `engine_service` and only the labels in
-/// `LEMONADE_LABELS`, or `None` if it doesn't parse.
-fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String)> {
+/// A sample's metric name, its series with `engine_service` and only the first of each label in
+/// `LEMONADE_LABELS`, and its value, or `None` if it doesn't parse.
+fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a str)> {
     let (name, mut rest) = line.split_at(line.find(['{', ' '])?);
     let mut labels = vec![format!("engine_service=\"{service}\"")];
+    let mut named = BTreeSet::new();
     if let Some(pairs) = rest.strip_prefix('{') {
         rest = pairs;
         loop {
@@ -430,19 +456,17 @@ fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String)> {
                 escaped = c == '\\' && !escaped;
                 closes
             })?;
-            if LEMONADE_LABELS.contains(&label.trim()) {
+            if LEMONADE_LABELS.contains(&label.trim()) && named.insert(label.trim()) {
                 labels.push(format!("{}=\"{}\"", label.trim(), quoted.get(..close)?));
             }
             rest = quoted.get(close + 1..)?;
         }
     }
-    Some((name, format!("{name}{{{}}}{rest}", labels.join(","))))
+    Some((name, format!("{name}{{{}}}", labels.join(",")), rest))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     #[test]
@@ -510,5 +534,25 @@ mod tests {
             }
         }
         assert_eq!(relayed.matches("# HELP lemonade_server_up ").count(), 1);
+    }
+
+    #[test]
+    fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() {
+        let text = concat!(
+            "# TYPE lemonade_model_loaded gauge\n",
+            "lemonade_model_loaded{model_name=\"a\",model_name=\"b\",checkpoint=\"x/one\"} 1\n",
+            "lemonade_model_loaded{model_name=\"a\",checkpoint=\"x/two\"} 0\n",
+            "lemonade_model_loaded{model_name=\"c\"} 1\n",
+        );
+        let relayed = relay(&[("lemonade-a", text)]);
+        let samples: Vec<&str> = relayed.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            samples,
+            [
+                r#"lemonade_model_loaded{engine_service="lemonade-a",model_name="a"} 1"#,
+                r#"lemonade_model_loaded{engine_service="lemonade-a",model_name="c"} 1"#,
+            ],
+            "{relayed}"
+        );
     }
 }

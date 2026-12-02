@@ -126,3 +126,21 @@ tests:
       - eval_time: 30m
         alertname: L8sInvalidKeys
         exp_alerts: []
+  - name: Lemonade unreachable for 5 minutes, and a restart shorter than that
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_lemonade_scrape_ok{namespace="lemonade", pod="lemonade-gateway-a", engine_service="lemonade-lemonade"}
+        values: 1x5 0x3 1x5 0x10
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: L8sLemonadeUnreachable
+        exp_alerts: []
+      - eval_time: 23m
+        alertname: L8sLemonadeUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lemonade
+              engine_service: lemonade-lemonade
+            exp_annotations:
+              summary: "The gateway in lemonade hasn't reached Lemonade behind lemonade-lemonade for 5 minutes."
