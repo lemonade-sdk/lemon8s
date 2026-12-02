@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use control::crd::{Model, ModelDeployment, ResourceStatus};
@@ -293,7 +294,10 @@ pub fn gateway_url(service: &Service, os: Os) -> String {
         .and_then(|i| i.ip.clone().or_else(|| i.hostname.clone()))
         .filter(|_| os != Os::Windows)
         .unwrap_or_else(|| "localhost".to_owned());
-    format!("https://{address}:{port}/v1")
+    match address.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) => format!("https://[{v6}]:{port}/v1"),
+        _ => format!("https://{address}:{port}/v1"),
+    }
 }
 
 /// The certificate apps trust, the gateway's `ca.crt`, saved in l8s's directory unless
@@ -509,6 +513,24 @@ mod tests {
         assert_eq!(
             gateway_url(&pending, Os::Linux),
             "https://localhost:13310/v1"
+        );
+        let ipv6 = service(serde_json::json!({
+            "metadata": {"name": "lemonade"},
+            "spec": {"type": "LoadBalancer", "ports": [{"port": 13308}]},
+            "status": {"loadBalancer": {"ingress": [{"ip": "2001:db8::10"}]}}
+        }));
+        assert_eq!(
+            gateway_url(&ipv6, Os::Linux),
+            "https://[2001:db8::10]:13308/v1"
+        );
+        let named = service(serde_json::json!({
+            "metadata": {"name": "lemonade"},
+            "spec": {"type": "LoadBalancer", "ports": [{"port": 13308}]},
+            "status": {"loadBalancer": {"ingress": [{"hostname": "ai.example.com"}]}}
+        }));
+        assert_eq!(
+            gateway_url(&named, Os::Linux),
+            "https://ai.example.com:13308/v1"
         );
     }
 
