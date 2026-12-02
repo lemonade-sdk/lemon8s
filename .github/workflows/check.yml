@@ -559,6 +559,9 @@ jobs:
           cp "$RUNNER_TEMP/bin/l8s" .
           install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq '.users[].user += {"as": "ci-operator", "as-groups": ["l8s:operators"]}' > operator.json
           bash -euo pipefail "$script"
+          ca=$(kubectl -n open-webui exec open-webui-0 -c open-webui -- printenv AIOHTTP_CLIENT_SESSION_SSL)
+          echo "Open WebUI verifies the gateway with $ca"
+          [ "$ca" = /etc/l8s/ca.crt ]
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           # The first account administers Open WebUI, as a person makes it in the browser.
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Ana", "email": "ana@example.com", "password": "ci-password"}' \
@@ -570,9 +573,9 @@ jobs:
           grep -q 42 <<< "$answer"
           lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
           reach() {
-            kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 --cacert /etc/l8s/ca.crt -o /dev/null -w '%{http_code}' "$1" || true
+            kubectl -n open-webui exec open-webui-0 -c open-webui -- curl -s -m 5 -o /dev/null -w '%{http_code}' "$@" || true
           }
-          gateway=$(reach https://lemonade.lemonade.svc:13308/readyz)
+          gateway=$(reach --cacert /etc/l8s/ca.crt https://lemonade.lemonade.svc:13308/readyz)
           internet=$(reach https://github.com)
           direct=$(reach "http://$lemonade:13305/live")
           echo "From Open WebUI's pod, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
