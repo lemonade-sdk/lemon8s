@@ -263,24 +263,18 @@ fn chart_steps(
     steps
 }
 
-/// K3s's install script, downloaded and checked, run as root with `variables`, such as
+/// K3s's install script, downloaded, then checked and passed to root with `variables`, such as
 /// `INSTALL_K3S_EXEC`; with `archive`, an image for K3s to import as it starts.
 pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]) -> Vec<Step> {
     let script = settings.dirs.cache.join("k3s-install.sh");
-    let mut steps = vec![
-        Step::Run(Run::new([
-            "curl".to_owned(),
-            "-fsSL".to_owned(),
-            "--create-dirs".to_owned(),
-            "-o".to_owned(),
-            script.display().to_string(),
-            format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
-        ])),
-        Step::Check {
-            path: script.clone(),
-            sha256: K3S_INSTALL_SH_SHA256,
-        },
-    ];
+    let mut steps = vec![Step::Run(Run::new([
+        "curl".to_owned(),
+        "-fsSL".to_owned(),
+        "--create-dirs".to_owned(),
+        "-o".to_owned(),
+        script.display().to_string(),
+        format!("https://raw.githubusercontent.com/k3s-io/k3s/{K3S_VERSION}/install.sh"),
+    ]))];
     if let Some(archive) = archive {
         let mut import = Run::root([
             "install",
@@ -303,6 +297,7 @@ pub fn k3s_steps(settings: &Settings, archive: Option<&Path>, variables: &[&str]
         .chain(["sh", "-s", "-"].map(str::to_owned)),
     );
     run.stdin = Some(script);
+    run.stdin_sha256 = Some(K3S_INSTALL_SH_SHA256);
     steps.push(Step::Run(run));
     steps
 }
@@ -366,6 +361,8 @@ mod tests {
         settings(flags, "/home/ana/.config/l8s", "/home/ana/.cache/l8s")
     }
 
+    // Only Linux builds a Linux plan; elsewhere its paths take that OS's separators.
+    #[cfg(unix)]
     #[test]
     fn linux_installs_k3s_the_device_plugin_and_the_chart() {
         let options = Options {
@@ -382,6 +379,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
@@ -404,6 +402,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_k3s_installs_on_the_cluster_the_kubeconfig_reaches() {
         let options = Options {

@@ -4,7 +4,8 @@
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -28,7 +29,10 @@ pub struct Run {
     pub root: bool,
     pub argv: Vec<String>,
     pub stdin: Option<PathBuf>,
-    /// Created only you may read.
+    /// The SHA-256 `stdin` must have: l8s reads it once, checks it, and passes on the bytes it
+    /// checked.
+    pub stdin_sha256: Option<&'static str>,
+    /// Replaced only once the command succeeds, by a file only you may read.
     pub stdout: Option<PathBuf>,
 }
 
@@ -38,6 +42,7 @@ impl Run {
             root: false,
             argv: argv.into_iter().map(Into::into).collect(),
             stdin: None,
+            stdin_sha256: None,
             stdout: None,
         }
     }
@@ -57,33 +62,81 @@ impl Run {
         };
         let mut command = Command::new(program);
         command.args(args);
+        let mut checked = None;
         if let Some(path) = &self.stdin {
-            let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            command.stdin(Stdio::from(file));
-        }
-        if let Some(path) = &self.stdout {
-            if let Some(dir) = path.parent() {
-                fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            if let Some(sha256) = self.stdin_sha256 {
+                let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let got = hex::encode(digest(&SHA256, &bytes));
+                if got != sha256 {
+                    return Err(format!(
+                        "{} has SHA-256 {got}, not the pinned {sha256}",
+                        path.display()
+                    ));
+                }
+                checked = Some(bytes);
+                command.stdin(Stdio::piped());
+            } else {
+                let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                command.stdin(Stdio::from(file));
             }
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let file = options
-                .open(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            command.stdout(Stdio::from(file));
         }
-        let status = command.status().map_err(|e| match e.kind() {
-            ErrorKind::NotFound => format!("{program} isn't installed, or isn't on PATH"),
-            _ => format!("{program}: {e}"),
-        })?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("{self} failed: {status}"))
+        let partial = match &self.stdout {
+            Some(path) => {
+                let (file, partial) = partial(path)?;
+                command.stdout(Stdio::from(file));
+                Some(partial)
+            }
+            None => None,
+        };
+        let ran = command
+            .spawn()
+            .map_err(|e| match e.kind() {
+                ErrorKind::NotFound => format!("{program} isn't installed, or isn't on PATH"),
+                _ => format!("{program}: {e}"),
+            })
+            .and_then(|mut child| {
+                if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
+                    stdin
+                        .write_all(bytes)
+                        .map_err(|e| format!("{program}: {e}"))?;
+                }
+                child.wait().map_err(|e| format!("{program}: {e}"))
+            });
+        match (ran, &self.stdout, partial) {
+            (Ok(status), Some(path), Some(partial)) if status.success() => {
+                fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))
+            }
+            (Ok(status), _, None) if status.success() => Ok(()),
+            (ran, _, partial) => {
+                if let Some(partial) = partial {
+                    let _ = fs::remove_file(partial);
+                }
+                Err(match ran {
+                    Ok(status) => format!("{self} failed: {status}"),
+                    Err(e) => e,
+                })
+            }
         }
     }
+}
+
+/// A new file beside `path`, only you may read, to take its place once it's whole.
+fn partial(path: &Path) -> Result<(fs::File, PathBuf), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} names no file", path.display()))?
+        .to_string_lossy();
+    let partial = dir.join(format!(".{name}.{}.partial", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
+        .open(&partial)
+        .map_err(|e| format!("{}: {e}", partial.display()))?;
+    Ok((file, partial))
 }
 
 impl fmt::Display for Run {
@@ -117,7 +170,7 @@ pub fn quote(text: &str) -> String {
     let plain = !text.is_empty()
         && text
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,+@%{}\\".contains(&b));
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,+@%".contains(&b));
     if plain {
         text.to_owned()
     } else {
@@ -169,7 +222,6 @@ fn minutes(duration: Duration) -> String {
 pub enum Step {
     Run(Run),
     Helm(Run),
-    Check { path: PathBuf, sha256: &'static str },
     Write { path: PathBuf, file: Box<File> },
     Kube(Kube),
 }
@@ -180,7 +232,6 @@ impl Step {
             Step::Run(run) if run.root => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) => "helm",
-            Step::Check { .. } => "check",
             Step::Write { .. } => "write",
             Step::Kube(_) => "kube",
         }
@@ -191,7 +242,6 @@ impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Step::Run(run) | Step::Helm(run) => write!(f, "{run}"),
-            Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Write { path, file } => write!(
                 f,
                 "{}: {}",
@@ -222,6 +272,15 @@ impl fmt::Display for Plan {
         }
         writeln!(f, "\nPlan:")?;
         for step in &self.0 {
+            if let Step::Run(run) | Step::Helm(run) = step
+                && let (Some(path), Some(sha256)) = (&run.stdin, run.stdin_sha256)
+            {
+                writeln!(
+                    f,
+                    "  [check] sha256 {} == {sha256}, then the next step reads the bytes checked",
+                    path.display()
+                )?;
+            }
             writeln!(f, "  {:<8}{step}", format!("[{}]", step.tag()))?;
         }
         Ok(())
@@ -236,16 +295,6 @@ impl Plan {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
                 Step::Run(run) | Step::Helm(run) => run.run()?,
-                Step::Check { path, sha256 } => {
-                    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                    let got = hex::encode(digest(&SHA256, &bytes));
-                    if got != *sha256 {
-                        return Err(format!(
-                            "{} has SHA-256 {got}, not the pinned {sha256}",
-                            path.display()
-                        ));
-                    }
-                }
                 Step::Write { path, file } => file.write(path)?,
                 Step::Kube(kube) => {
                     if client.is_none() {
@@ -349,13 +398,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_word_is_quoted_only_when_the_shell_would_split_or_expand_it() {
+    fn a_word_is_quoted_unless_the_shell_reads_it_as_it_is() {
         assert_eq!(quote("--set"), "--set");
-        assert_eq!(quote("models={a,b}"), "models={a,b}");
+        assert_eq!(quote("devices.amd.com/gpu=1"), "devices.amd.com/gpu=1");
+        assert_eq!(quote("models={a,b}"), "'models={a,b}'");
+        assert_eq!(quote(r"C:\l8s"), r"'C:\l8s'");
         assert_eq!(quote("it's"), r"'it'\''s'");
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("$HOME"), "'$HOME'");
         assert_eq!(quote(""), "''");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("l8s-plan-{name}-{}", std::process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).unwrap();
+        }
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checked_input_is_read_once_and_passed_on_as_checked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("checked");
+        let script = dir.join("install.sh");
+        fs::write(&script, "echo k3s\n").unwrap();
+        let out = dir.join("out");
+        fs::write(&out, "old").unwrap();
+        fs::set_permissions(&out, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut cat = Run::new(["cat"]);
+        cat.stdin = Some(script.clone());
+        cat.stdout = Some(out.clone());
+        cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
+        assert!(cat.run().unwrap_err().contains("not the pinned"));
+        assert_eq!(fs::read_to_string(&out).unwrap(), "old");
+        cat.stdin_sha256 = Some("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97");
+        cat.run().unwrap();
+        assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
+        assert_eq!(
+            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_command_leaves_its_output_file_as_it_was() {
+        let dir = scratch("failed");
+        let out = dir.join("kubeconfig");
+        fs::write(&out, "before").unwrap();
+        let mut fails = Run::new(["false"]);
+        fails.stdout = Some(out.clone());
+        assert!(fails.run().is_err());
+        assert_eq!(fs::read_to_string(&out).unwrap(), "before");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
