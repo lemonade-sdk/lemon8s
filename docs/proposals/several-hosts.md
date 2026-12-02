@@ -7,6 +7,7 @@ Status: on the [roadmap](../../ROADMAP.md#several-hosts), not built.
 The first release runs on one host ([design.md](../design.md#the-host-and-the-cluster)). That host is a single point of failure, and its GPU's memory caps the team: a Strix Halo's 62.5 GiB of GTT, for example, fits three Qwen3-30B-A3B engines, each taking 4 requests of 8,192 tokens. A team that grows brings more hosts, of whatever kinds it has: servers nobody uses day to day, and workstations whose owners do.
 
 Several hosts raise questions one host doesn't:
+
 - Which hosts may serve which tags? A workstation's owner is root on it, and could read what it serves.
 - How does a host join and leave without an operator editing values on every change?
 - How does a host get its models without each host downloading every model?
@@ -20,7 +21,7 @@ Several hosts form one Kubernetes cluster behind one gateway. Each host joins an
 Kubernetes' NodeRestriction admission stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so only an admin can. lemon8s keeps its placement facts there:
 
 | Label | Meaning |
-|---|---|
+| --- | --- |
 | `node-restriction.kubernetes.io/lemon8s-admitted` | The host is admitted |
 | `node-restriction.kubernetes.io/lemon8s-tag-<tag>` | The host may serve `<tag>`; an engine needs every tag of its label |
 | `node-restriction.kubernetes.io/lemon8s-trust-group` | The host's trust group, the set of hosts that may serve the same tags |
@@ -83,6 +84,7 @@ The join, `k3s check-config`, and the server's flags are K3s's. The pieces that 
 ## Tests
 
 A CI job runs a K3s server and two K3s agents in containers, joined with a real token:
+
 - each host pulls only its trust group's images, first from zot, then from a peer, and a second pack gives the same digest;
 - keys reach engines on both hosts; a host that labels itself gets no engine; a tag label its owner isn't cleared for is refused;
 - the Job reaches the internet on 443, and Lemonade doesn't; a pod other than the gateway can't reach Lemonade on another host;
@@ -97,7 +99,7 @@ On hardware: two Strix Halos, and a discrete-GPU host for its own conformance va
 On a prototype, with K3s v1.37.2 on two Strix Halos over 1 GbE (single runs unless noted):
 
 | Step | Time |
-|---|---|
+| --- | --- |
 | Create a join token | 0.46 s |
 | Join to Node Ready | 8.4 s |
 | A new host's first answer | 180 s, 158.5 s of it pulling a 17.4 GB model from a peer |

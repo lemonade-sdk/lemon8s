@@ -17,7 +17,7 @@ This page states what lemon8s's first release protects, from whom, what it trust
 ## What it protects
 
 | Asset | Where it lives in the first release | Who can read it |
-|---|---|---|
+| --- | --- | --- |
 | **Conversations:** prompts, answers, and tool results | In transit over TLS to the gateway, then over the pod network to Lemonade; in memory in the gateway, Lemonade, and the label's engine; in an agent's workspace | The sender, the label's engine, the gateway, and the host's root |
 | **State derived from them:** prompt caches, KV caches, GPU memory, and engine logs | The label's engine and the GPU | The label's engine; once the cache is shared, others at the label can test a guessed prompt against it (a stated risk) |
 | **Credentials:** people's keys, Lemonade's two keys, the gateway's CA and TLS key, and service account tokens | People's keys only as SHA-256 hashes, each a Session's name in etcd; Lemonade's `api-key` and `admin-api-key` in a Secret, the `api-key` held by the gateway, and by Prometheus if its PodMonitor is on, and the `admin-api-key` only in Lemonade's pod; a workspace's key in its Secret and its container | A key in plaintext only on its client, in its workspace, and, once, on the issuing operator's terminal |
@@ -80,7 +80,7 @@ flowchart LR
 ```
 
 | # | Boundary | Enforced by | Status |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | Clients and the gateway | TLS limited to the gateway's names; a key per person, stored as its hash, sent as `Authorization: Bearer` or, once planned work lands, `x-api-key`; operator fields and cache and slot controls refused on every route; caps before the key is checked; only `invalid_api_key` to an unauthenticated caller | On main |
 | 2 | Control and the API server | Control's RBAC; decisions from watched caches; refusing everything within 80 s of a stalled or failed watch | On main |
 | 3 | The gateway and Lemonade | A NetworkPolicy that admits only the gateway; Lemonade's `api-key`, one per install; exact-label routing | On main |
@@ -99,7 +99,7 @@ Two boundaries have nothing holding them: the host's root and the pods on it, an
 Each row gives the first release's mitigation, what remains, and the roadmap entry that closes the rest, where one exists.
 
 | Threat | Mitigation in the first release | What remains | Roadmap |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Inferring another person's prompt through the prompt cache.** A request that repeats someone's prompt prefix is answered faster: on a Strix Halo, a correct guess at another person's 2,130–2,142-token prompt was read in 28.0–41.1 ms, against 931–1,152 ms for a wrong guess ([findings](findings.md#a-shared-engine-tells-one-person-whether-another-person-sent-a-given-prompt)) | Across labels: an engine per label and model, and exact-label routing (on main); a client's cache and slot fields refused, and a CI check that the same prompt at a second label reuses no cached tokens (planned). On main, the gateway also turns the cache off within a label; the first release shares it there (planned) | **Stated risk, once the cache is shared within a label:** one request confirms a guessed prompt, and engines report the exact count of cached tokens. Published attacks reconstruct prompts piece by piece, at 50–212 requests per token (PromptPeek, NDSS 2025, by its authors, on SGLang and an A100) | [A prompt cache per Session](../ROADMAP.md#a-prompt-cache-per-session) |
 | **One conversation's content in another's answer,** from an engine or proxy bug | llama.cpp engines run with `--cache-ram 0 --no-cache-idle-slots`, since [llama.cpp issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) restores one conversation into another with no attacker (planned) | [Lemonade issue 3228](https://github.com/lemonade-sdk/lemonade/issues/3228), open, on ROCm. No test yet checks that a cut or cancelled request's connection is never reused | [Live cuts](proposals/live-cuts.md) close the upstream connection on a cut |
 | **Reading another process's GPU local memory.** On a Strix Halo with Mesa 25.2.8, a listening process recovered a writer's canary in 225 of 446 iterations | `radv_clear_lds=true` on every Vulkan engine, the chart's default: 0 of 430 with the setting in the writer (planned) | **Stated risk:** the setting is Vulkan's, so ROCm engines leave GPU local memory uncleared between processes | None yet; a test of the kernel's isolation mode is planned |
@@ -131,7 +131,7 @@ Each row gives the first release's mitigation, what remains, and the roadmap ent
 **Stated risks,** each closed by a roadmap entry where one exists:
 
 | Risk | Roadmap entry |
-|---|---|
+| --- | --- |
 | Within a label, once the cache is shared, anyone with a key there can test a guessed prompt against it | [A prompt cache per Session](../ROADMAP.md#a-prompt-cache-per-session) |
 | A revoked key's streaming answer runs to its end | [Live cuts](proposals/live-cuts.md) |
 | No queue by priority: an agent burst, or one key, holds an engine's running requests | [The queue by band](proposals/queue-by-band.md) |
@@ -150,6 +150,7 @@ Each row gives the first release's mitigation, what remains, and the roadmap ent
 | A clock step on the host expires or revives Sessions | None designed |
 
 **Accepted,** in every release:
+
 - what clients fetch from the URLs in answers;
 - a workstation owner reading and altering what the workstation serves, for labels they're cleared for;
 - a malicious cluster admin.

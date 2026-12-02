@@ -5,6 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#agents-in-firecracker-microvms), not b
 ## The problem
 
 In the first release, a hosted agent runs in a hardened container ([design.md](../design.md#the-hardened-workspace-pod-planned)). Two risks remain:
+
 - **The agent shares the host's kernel.** A container escape reaches the host, its Secrets, the cluster's database, and the gateway's CA.
 - **The key sits in the agent's container.** A steered agent can read it and use it until it expires, though it can only reach the gateway, Coder, and DNS.
 
@@ -32,6 +33,7 @@ flowchart LR
 ### The pod: a relay and a VMM
 
 One agent runs per Firecracker microVM, and one microVM per pod. The pod has two containers, with separate uids, sharing only the directory that holds the VM's vsock socket:
+
 - **`relay`** mounts the Secret with the agent's key and has no `/dev/kvm`. It listens on the socket and forwards each request to the gateway over TLS, adding the key.
 - **`vmm`** runs Firecracker and the supervisor. It has `/dev/kvm` and no Secret.
 
@@ -46,6 +48,7 @@ The guest has no network device. Inside it, socat (`TCP-LISTEN:<port>,fork VSOCK
 ### The supervisor and the run's bounds
 
 The supervisor, estimated at 250 lines, cold-boots the VM with transparent huge pages, the root filesystem and workspace drives, a vsock device, and a balloon device for the eviction ladder. A run has two bounds:
+
 - **At most 8 hours.** Each run is a Job with `activeDeadlineSeconds: 28800`, `backoffLimit: 0`, and `podReplacementPolicy: Failed`, and one Job name per agent, so one agent runs once at a time.
 - **An idle stop after 15 minutes.** A run is idle when no gateway call is in flight or finished within the window, and the `vmm` container's CPU, read from metrics.k8s.io, stays under 5% of one vCPU for a minute. The 5% is a starting value, to be checked against a busy build that makes no model calls.
 
@@ -66,6 +69,7 @@ Firecracker's releases are unsigned, so lemon8s pins Firecracker 1.18 by SHA-256
 ### The agent controller
 
 Control's library runs in its own Deployment, with its own ServiceAccount holding every right over agents' lifecycle, and the gateway holds none of them. It:
+
 - creates agent-band keys for the person who asked, through an object that person creates under their own Kubernetes identity; an admission policy checks that each key is agent-band, owned by the person who asked, and within their clearance;
 - creates a namespace per person on their first agent, `lemon8s-agents-<person>`, with a ResourceQuota, a LimitRange, default-deny NetworkPolicy, and restricted Pod Security;
 - stops a revoked person's runs: when a key or its person is revoked, or the key expires, it deletes the run's pod, and the VM ends within the pod's 30-second grace period after that;
@@ -82,6 +86,7 @@ For density, K3s's 110 pods per node rises with `kubelet-arg: ["max-pods=300"]`,
 ## The evidence
 
 Measured on a Strix Halo (Ryzen AI Max+ 395, 128 GB), with Firecracker 1.18 and a Linux 6.18.66 guest:
+
 - **Memory:** an awake synthetic agent (1 vCPU, a 1 GiB guest, 300 MiB of unique data touched, 5 ms of work every 10 s) cost 370.0–371.3 MiB of host memory, at 100 agents and at the largest counts that fit. Pausing agents freed none of it.
 - **Inference beside idle agents:** with 0 to 176 agents awake beside Qwen3-4B Q4_K_M, time to first token stayed at 978–1,017 ms and decode at 67.2–68.1 tok/s (n = 10 each; the 0-agent baseline ran 6 hours earlier, so differences under 3% aren't resolved).
 - **Boot:** for a guest that touches 300 MiB before it reports ready, transparent huge pages brought a cold boot from 1,207 ms to 199 ms.
@@ -106,5 +111,6 @@ No real agent framework has run in one of these VMs yet.
 ## What brings it in
 
 Either:
+
 - a team's review that requires no network device in the agent's VM;
 - a published container escape for the pinned kernel and container runtime.

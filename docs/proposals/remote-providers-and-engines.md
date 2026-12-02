@@ -5,10 +5,12 @@ Status: on the roadmap, as [cloud models for public data](../../ROADMAP.md#cloud
 ## The problem
 
 Some teams want models that lemon8s doesn't run:
+
 - a cloud model for public work, such as a frontier model for a hard question with no sensitive data in it;
 - an outside endpoint they already trust for some labels, such as a company-approved cloud tenant, another team's servers, or Lemonade running natively on a Windows host for a Windows-only recipe such as Ryzen AI LLM, since pods on Windows get no NPU.
 
 The risk is a conversation with tags reaching a third party. Two kinds cover it:
+
 - a **remote provider** is a public cloud model, for public data only;
 - a **remote engine** is a specific outside endpoint that an admin trusts for named labels.
 
@@ -27,6 +29,7 @@ A `RemoteProvider` resource names an endpoint, a Secret reference, and its model
 ### Dispatch
 
 The gateway calls providers itself, with hyper and rustls, starting with OpenAI's chat-completions format:
+
 - it verifies the provider's certificate, against the system's roots or a CA bundle on the resource;
 - it rebuilds the body from the route's allowlist, with the model renamed and llama.cpp's fields left out;
 - it sends only `Authorization` (the provider's key), `Content-Type`, and `Accept`, plus `Host` and `Content-Length`, which HTTP requires. No client header, label header, lemon8s key, or person, Session, or request identifier leaves;
@@ -43,6 +46,7 @@ One Secret in the release's namespace holds the team's shared key for each provi
 ### Only the gateway reaches providers
 
 The gateway gets egress on 443 to the registered endpoints only; its other egress stays limited to cluster DNS, Lemonade, and the API server. Engines, Lemonade, and agents get none. NetworkPolicy matches addresses, not names, so the method depends on the provider:
+
 - a NetworkPolicy `ipBlock`, for a provider that publishes stable API ranges: Anthropic publishes fixed inbound ranges for its API, which it says "will not change without notice";
 - otherwise an egress proxy in its own namespace that admits only the registered host names: OpenAI publishes no inbound range for its API.
 
@@ -59,6 +63,7 @@ A recording proxy sits in front of an OpenAI-compatible stand-in, llama-server o
 ### What stays accepted
 
 [security.md](../security.md) states these once providers exist:
+
 - a provider sees every public conversation sent to it, and could alter its answers;
 - providers scope their prompt caches per organization, so lemon8s's users of one provider share its cache, which is accepted for public data;
 - a person with a personal key can be linked at the provider, by their choice;
@@ -68,6 +73,7 @@ A recording proxy sits in front of an OpenAI-compatible stand-in, llama-server o
 ## Remote engines
 
 A `RemoteEngine` is its own kind, so a provider's manifest can never carry tags. An admin trusts each one for named labels. lemon8s can't check a remote engine's isolation, so its trust rests on the admin's setting, and its status shows `remote-unverified`. Each has:
+
 - a pinned certificate;
 - a readiness URL;
 - a stated promise about cache isolation: no prefix cache shared across conversations, or a per-conversation salt such as vLLM's `cache_salt`.

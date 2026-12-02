@@ -15,11 +15,12 @@ The fix: lemon8s's pods get answers for external names only from an allowlist, s
 CoreDNS has the pieces: a `view` block can match the asking pod's namespace, and `template ANY ANY { rcode NXDOMAIN }` answers everything else. Denials must be NXDOMAIN or an empty answer, never REFUSED: glibc stops walking its search list at REFUSED, so an allowed name can fail if a search domain is refused first.
 
 But each distribution configures CoreDNS its own way, and two problems recur:
+
 - **A view by namespace fails open.** CoreDNS learns a pod's namespace from its IP address, and only with `pods verified`, which watches every pod in the cluster. A pod it hasn't seen yet, or traffic through NodeLocal DNSCache, carries no namespace, so it gets the default block's answers.
 - **Scoping isn't possible everywhere.**
 
 | Distribution | Hook | Scoped to lemon8s's namespaces |
-|---|---|---|
+| --- | --- | --- |
 | K3s and Rancher Desktop | The `coredns-custom` ConfigMap, whose `.server` blocks come after the default block, which shadows them | No: only cluster-wide narrowing, which changes DNS for every workload |
 | RKE2 | A `HelmChartConfig` for `rke2-coredns`, whose `servers` list replaces RKE2's default; only one may exist per chart, so it clashes with an admin's own | Yes, failing open; not with NodeLocal DNSCache, which forwards external names itself |
 | kubeadm, kind, and minikube | Editing the `coredns` ConfigMap, which kubeadm keeps on upgrade; its upgrade preflight then fails on `view`, `acl`, `template`, and `metadata` unless told to ignore it | Yes, failing open |
@@ -31,7 +32,7 @@ But each distribution configures CoreDNS its own way, and two problems recur:
 
 A CoreDNS Deployment in the release's namespace, from the upstream chart (coredns/helm 1.50.8, CoreDNS 1.14.7) with `isClusterService: false`:
 
-```
+```text
 cluster.local:53 {
     forward . /etc/resolv.conf
 }
@@ -55,6 +56,7 @@ It works the same on every distribution, fails closed, needs no `pods verified`,
 ## Tests
 
 On every distribution in CI:
+
 - a lemon8s pod resolves an allowed name and `kubernetes.default.svc.cluster.local`, and gets NXDOMAIN for `example.com`;
 - the same pod's direct query to cluster DNS times out;
 - a pod in another namespace resolves `example.com` normally;
@@ -69,5 +71,6 @@ On every distribution in CI:
 ## What brings it in
 
 Either:
+
 - [remote providers](remote-providers-and-engines.md), which give the gateway egress to named hosts;
 - a team's review requiring that workspaces can't send data out through DNS.

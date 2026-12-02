@@ -8,6 +8,7 @@ lemon8s targets Strix Halo hosts, hosts with discrete GPUs, hosts with NPUs, and
 - [ROADMAP.md](../ROADMAP.md) covers what comes after the first release; measurements for roadmap items live with their proposals.
 
 **Questions:**
+
 1. [Can one host serve a team's models?](#1-can-one-host-serve-a-teams-models)
 2. [What happens when agents and people share one host?](#2-what-happens-when-agents-and-people-share-one-host)
 3. [What does keeping labels apart cost?](#3-what-does-keeping-labels-apart-cost)
@@ -22,6 +23,7 @@ Then [What we haven't measured](#what-we-havent-measured).
 ## How to read this page
 
 **Grades**, from strongest to weakest:
+
 - **Replicated:** randomized blocks of fresh engine starts, with 95% intervals.
 - **One session:** one lab session, one engine start per condition, and the conditions in a fixed order, with no measured run-to-run noise. Differences of a few percent between such numbers aren't resolved, and the same condition's time to first token differed by 7–10% between two sessions on the same day.
 - **Prototype:** an earlier private prototype of lemon8s, 2026-11-18 to 2026-11-20, mostly from single runs.
@@ -30,12 +32,14 @@ Then [What we haven't measured](#what-we-havent-measured).
 - **Design:** a property of how lemon8s is built, checked by tests, not measured.
 
 **Devices.** Each finding names one of these, or the published study's hardware:
+
 - **The Strix Halo's GPU:** a Ryzen AI Max+ 395 with a Radeon 8060S integrated GPU (gfx1151) and 128 GB of unified memory, 125 GiB of it visible to Linux. Most findings come from it.
 - **The Strix Halo's CPU:** the same chip's 16 cores and 32 threads, with no GPU in use.
 - **The Strix Halo's NPU:** the same chip's XDNA 2 NPU, in one functional test.
 - **The W7900 host:** a Ryzen 7 8700G with 60 GB of memory and a Radeon Pro W7900 (gfx1100, 48 GB of VRAM), in one prototype install.
 
 **Common conditions.** Unless a finding says otherwise:
+
 - Ubuntu 24.04.5 with kernel 7.0.0-43-generic, Mesa RADV 25.2.8, and K3s v1.37.2+k3s1;
 - llama.cpp on Vulkan, at b12109 (the build Lemonade v2026.47.1 pins) or b12233 (the build Lemonade v2026.48.3 pins);
 - Qwen3-4B-Instruct-2507 or Qwen3-30B-A3B-Instruct-2507, both quantized to Q4_K_M (GGUF files of 2,382 MiB and 17,697 MiB);
@@ -44,6 +48,7 @@ Then [What we haven't measured](#what-we-havent-measured).
 **Statistics.** A number is a median, with its 10th to 90th percentile range or its min–max range in parentheses where given, and with n, the number of requests, runs, or blocks it summarizes. A range in square brackets after a ratio is a 95% interval. "(derived)" marks our arithmetic, with its inputs named.
 
 **Words.** As in [design.md](design.md): a **host** is a computer running lemon8s, a **label** is the set of data tags a conversation carries, and an **engine** is one model loaded for one label, running as its own process. A **workstation** is a host that someone also uses day to day, and that person is its **owner**; a **server** is a host nobody uses day to day. Also:
+
 - **GTT** (graphics translation table) memory is system memory that an integrated GPU maps for its own use.
 - **Prefill** is the engine reading the prompt, and **decode** is the engine writing the answer, one token at a time.
 - **TTFT**, the time to first token, is here the engine's own prompt-processing time unless a finding says otherwise.
@@ -81,7 +86,7 @@ Then [What we haven't measured](#what-we-havent-measured).
 - **Evidence:**
 
 | Model and back end | Prompt tokens | Decode, tok/s | TTFT, s | Prefill, tok/s |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Qwen3-4B, Vulkan b12233 | 1,995 | 70.19 [69.99–70.28] | 0.970 [0.968–0.971] | 2,057 [2,054–2,061] |
 | Qwen3-4B, Vulkan b12233 | 16,769 | 41.11 [41.03–41.46] | 16.157 [15.842–16.530] | 1,038 [1,014–1,059] |
 | Qwen3-30B-A3B, Vulkan b12233 | 1,995 | 80.00 [79.85–80.07] | 1.162 [1.159–1.163] | 1,717 [1,715–1,722] |

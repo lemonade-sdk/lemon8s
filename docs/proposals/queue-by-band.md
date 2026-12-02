@@ -5,6 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#the-queue-by-band), not built.
 ## The problem
 
 In the first release, each engine admits 4 running requests and 32 waiting, first come, first served ([design.md](../design.md#bounds-before-and-after-the-key-on-main)). People and agents share that line:
+
 - an agent burst fills an engine's 4 running requests, and a person's request waits behind it;
 - one key can hold all 4;
 - a request whose engine isn't ready gets a 503 at once, even if the engine will be ready in seconds.
@@ -16,6 +17,7 @@ This proposal gives each key a band, serves people first, and waits for exactly 
 ### Bands
 
 Each Session gets a band, fixed when the key is issued:
+
 - **interactive:** a person is waiting for the answer, whatever the client, a chat app or a coding agent the person is driving;
 - **agent:** unattended work, such as a hosted agent running on its own.
 
@@ -24,6 +26,7 @@ The key's band sets the priority, never the route or the client. A person's own 
 ### Admission
 
 The gateway keeps, for each engine, its running count and its capacity, the engine's `--parallel` slots, and one queue of waiters:
+
 - **Interactive first,** with one slot per engine kept for interactive keys when the engine has 2 or more slots.
 - **Late binding.** A waiter may use any engine whose label equals its key's exactly. When any slot frees, the first eligible waiter, interactive first, takes it, so a request goes to whichever trusted engine frees first.
 - **The hold.** With no engine ready for its label, a request waits up to 60 seconds, with SSE comments to keep a stream open, then gets 503 `engine_not_ready`, naming the label and why. The hold also covers an engine scaling up from zero.
@@ -51,6 +54,7 @@ Nothing upstream waits for a slot among exactly a subset of trusted engines. tok
 ## Tests
 
 End-to-end on the CPU:
+
 1. **People first under an agent burst:** an engine with 2 slots, 6 long agent-band streams, then an interactive request. Its first token arrives before every queued agent's, within twice the unloaded time to first token.
 2. **It waits for its trusted engine:** with the `finance` engine busy and the `legal` engine idle, a `finance` request waits and is served by `finance`, never `legal`.
 3. **Late binding:** two engines for one label, both busy; a waiter goes to whichever frees first.
@@ -61,6 +65,7 @@ End-to-end on the CPU:
 ## The evidence
 
 On a prototype gateway on a Strix Halo, with Qwen3-30B-A3B Q4_0 on Vulkan, 4 slots, and prompt caching on, under an agent load with no think time or tool pauses that saturated the engine:
+
 - a chat's first token came in 0.27 s at p50 with priority (two runs), against 40–70 s behind the agents without it (statistic and n not recorded);
 - with 3 shared slots and 1 kept for interactive work, under a 12-request agent burst, an interactive request started at once, with its first token at 0.44 s, and a second took the next slot ahead of 9 queued agents (single run).
 
@@ -74,5 +79,6 @@ Published agent sessions are far sparser than that load: in FreeInference, user 
 ## What brings it in
 
 Either:
+
 - people's first tokens missing the chat target, a p99 time to first token of 2.0 s or less for an uncached prompt of up to 2K tokens, while agents run;
 - the audit showing one person holding an engine's 4 running requests while others wait.

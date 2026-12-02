@@ -5,6 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#live-cuts-and-honest-stream-endings), 
 ## The problem
 
 In the first release, revocation reaches new requests at once, and streams only at their end ([design.md](../design.md#revocation-on-main)):
+
 - **A revoked key's current answer runs to its end.** Closing a key, its expiry, deleting its person, or narrowing their clearance refuses the key's next request, but an answer already streaming continues. Its bound is its `max_tokens` over the decode rate: minutes, for Claude Code's 32,000 output tokens ([derived in design.md](../design.md#bounds-before-and-after-the-key-on-main)).
 - **A stream's ending says little.** The gateway decides whether a stream ended whole from the HTTP body alone: its end, an error, or 60 seconds of silence. It doesn't check for each format's last event, so a stream the engine ends early, but cleanly, passes as whole.
 
@@ -21,6 +22,7 @@ Each open request registers its cut handle the moment control opens it, before a
 ### What a cut looks like
 
 The gateway frames streams at event boundaries, so it only ever adds an event between two of the engine's events. A cut ends the stream with its format's error event, and the format's success event never comes:
+
 - **Chat completions:** `data: {"error":{"message":"…","type":"access_revoked","code":"<reason>"}}`, with no `data: [DONE]`. OpenAI's Python SDK raises `APIError` on a chunk that carries `error`.
 - **The Responses API:** `event: error`, with `{"type":"error","code":"<reason>","message":"…","sequence_number":<next>}`, and no `response.completed`.
 - **The Messages API:** an `error` event, and no `message_stop`.
@@ -42,6 +44,7 @@ Estimated at 280 lines of gateway code, 250 of unit tests, and 150 of end-to-end
 ## Tests
 
 End-to-end on the CPU, on every distribution, on each streaming route:
+
 1. **Revoked mid-stream:** deleting the User ends the stream with `user_revoked`, no success event, within 5 s.
 2. **Expired mid-stream:** a Session set to expire 20 s ahead ends its stream with `session_expired` at expiry, within 3 s.
 3. **Closed mid-stream:** deleting the Session ends the stream with `session_closed`.
@@ -56,6 +59,7 @@ After it merges, a measurement on the GPU: time from a revocation to the stream'
 ## The evidence
 
 On a prototype gateway on a Strix Halo, with Qwen3-30B-A3B Q4_0 on Vulkan and a control design different from lemon8s's:
+
 - narrowing a clearance cut a live stream 11–22 ms after control applied the change (n not recorded), and 312–962 ms after an operator's `kubectl patch`, `kubectl` included (six runs);
 - a killed engine's streams ended as `engine_stream_truncated` 0.9 s after the kill (two runs).
 
@@ -69,5 +73,6 @@ These aren't claims about lemon8s's gateway until the measurement above runs. Am
 ## What brings it in
 
 Either:
+
 - a team policy that sets a revocation bound below that output time;
 - the first revocation with a stream open.

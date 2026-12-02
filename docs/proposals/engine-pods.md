@@ -5,6 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#engines-as-their-own-pods-scaled-to-ze
 ## The problem
 
 In the first release, one Lemonade pod holds the GPU, and every engine runs inside it as a process ([design.md](../design.md#an-engine-per-label-on-main)). Three things follow:
+
 - **Labels sharing the pod trust each other against a compromised engine.** Engines share a uid, an environment, and sibling ports; one engine can read another's `/slots` or take over its port; and Lemonade's `api-key` opens every engine. [security.md](../security.md) states it.
 - **Kubernetes can't place, stop, or scale an engine on its own.** Every engine loads when Lemonade does, and an idle engine holds its GTT.
 - **An OOM kill in the pod ends every engine on the host.**
@@ -20,6 +21,7 @@ Each engine pod runs its own Lemonade with one engine. Separation between labels
 ### If not: engine pods that load into a shared Lemonade
 
 One Lemonade per GPU holds the device, as a DaemonSet per trust group ([several hosts](several-hosts.md#labels-only-an-admin-can-set)). Each engine is a small Deployment whose pod requests its GPU memory and runs a shell loop, an estimated 30 lines, in Lemonade's own image:
+
 1. register the engine's per-label name with `"source": "local_path"` and the model file's path;
 2. load it with its `ctx_size`, pinned;
 3. report its status to an exec readiness probe, and register and load again if Lemonade restarts;
@@ -38,6 +40,7 @@ A small reconciler in the gateway's process, an estimated 80 lines, reads each L
 ## The evidence
 
 On a Strix Halo (Ryzen AI Max+ 395, 128 GB), with Vulkan:
+
 - **Load and unload are quick.** Lemonade loaded Qwen3-4B Q4_K_M in 2.8–3.4 s at an 8,192-token context and in 6,589 ms at its default context, and unloaded it in 2.1–2.2 s.
 - **Engines in one Lemonade pod.** One Lemonade pod ran a separate engine per registered name once `max_loaded_models` was raised from its default of 1.
 - **Each engine holds its own weights.** A second Qwen3-4B engine at 8,192 tokens added 3,645 MiB of GTT, and a second Qwen3-30B-A3B engine 18,412 MiB, so scaling idle engines to zero frees real memory.
@@ -55,6 +58,7 @@ Scaling from zero isn't measured, and the test of sharing the GPU across pods ha
 ## What brings it in
 
 Any of:
+
 - a host whose engines don't all fit in its GPU's memory at once;
 - a second host joining;
 - a team whose labels mustn't trust each other against a compromised engine.

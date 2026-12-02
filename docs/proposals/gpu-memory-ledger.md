@@ -5,6 +5,7 @@ Status: on the roadmap, as [GPU memory that Kubernetes counts](../../ROADMAP.md#
 ## The problem
 
 Kubernetes doesn't count GPU memory. A discrete GPU's VRAM is outside the host's memory altogether. On a Strix Halo, the GPU's working memory is system memory that the GPU maps, called GTT, capped at 62.5 GiB by default, and neither the pod's memory accounting (its cgroup) nor the kubelet sees it. So in the first release ([design.md](../design.md#engines-sized-under-the-gpus-memory-planned)):
+
 - **Kubernetes can't refuse an engine that doesn't fit.** The operator sizes engines by hand, from a table.
 - **On a Strix Halo, an engine past the cap still loads, and spills.** Lemonade and llama.cpp give no warning, and the engine runs from host memory, slower.
 - **Under memory pressure, nothing steps in gently.** The kernel's OOM killer and the kubelet act alone, and an OOM kill in the Lemonade pod ends every engine on the host.
@@ -26,7 +27,7 @@ Later, per-engine GPU memory from `fdinfo` gives metrics, and Kubernetes' Dynami
 When memory runs short, the gentlest step that helps comes first, and nothing is ever killed in bulk:
 
 | Step | What happens | Who acts |
-|---|---|---|
+| --- | --- | --- |
 | 0. Prevent | Quotas per person, the GPU-memory budget, the agents' budget per host, and fixed `ctx_size` | Kubernetes and the chart |
 | 1. Reclaim | Idle agent VMs give memory back, by balloon or virtio-mem; nobody stops | The driver, through each agent's supervisor |
 | 2. Scale idle engines down sooner | The cooldown of KEDA, Kubernetes' event-driven autoscaler, shortens for idle engines | The driver, through KEDA |
@@ -41,6 +42,7 @@ To shrink a VM, the guest shrinks first, then the pod; to grow, the pod first, t
 ## The evidence
 
 On a Strix Halo (Ryzen AI Max+ 395, 128 GB), with Vulkan:
+
 - **GTT is invisible to Kubernetes.** Loading Qwen3-4B Q4_K_M at Lemonade's default context, 262,144 tokens, took 40,155 MiB of GTT and 40,482 MiB from the host's available memory, while the pod's `memory.current` rose 158 MiB and the kubelet's `memory.available` fell 86 MiB (one snapshot).
 - **A spill is silent.** Past the 62.5 GiB cap, a third engine loaded with no warning, put 21,691 MiB in GTT and 20,091 MiB in ordinary process memory, and decoded at 36.9 tok/s, against 67.0 for an engine inside GTT (n = 1 each; the engines also differ in context, 262,144 against 131,072 tokens).
 - **The KV cache dominates at agent lengths.** Qwen3-4B's f16 KV cache takes 144 KiB per token, so one 68,000-token conversation takes 9,562.5 MiB (derived from the model's configuration). As a check, 262,144 tokens at 144 KiB plus the 2,382 MiB file comes to 39,246 of the 40,155 MiB measured.
