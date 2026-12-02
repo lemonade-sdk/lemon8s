@@ -95,13 +95,10 @@ helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
   - A file with no `lfs` entry isn't in LFS, so pin it with `sha256sum` on a downloaded copy.
   - Quote each pin, so that YAML reads it as text.
 - **Cost of the check:** files are checked each time the Job runs, at every upgrade, and each time Lemonade's pod starts. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds. That's on local NVMe; network storage takes longer.
-- **A model deleted through Lemonade's API** keeps Lemonade's pod from starting again, since its files no longer match its pins, until an upgrade downloads it again.
-- **A file that differs from its pin:** the Job fails at once, and so does the upgrade, which leaves Lemonade stopped. `kubectl -n lemonade logs job/lemonade-download` shows the file's `FAILED` line, and `helm -n lemonade rollback lemonade` returns to the models before. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. A file changed since the download keeps Lemonade's pod from starting instead, and `kubectl -n lemonade logs deploy/lemonade -c download` shows its `FAILED` line. Check the pin, or download the model again:
-  1. Remove it from `models` and upgrade.
-  2. Run `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
-  3. Add it back.
-- **A changed checkpoint, source, or recipe under the same name** makes the import fail. Lemonade keeps a model's definition. Give the changed model a new name, or delete the old one as above.
-- **Removing a model** from `models` leaves it on the volume until `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
+- **A model deleted through Lemonade's API**, which can't remove its files, keeps Lemonade's pod from starting again until an upgrade registers it again.
+- **A file that differs from its pin:** the Job fails at once, and so does the upgrade, which leaves Lemonade stopped. `kubectl -n lemonade logs job/lemonade-download` shows the file's `FAILED` line, and `helm -n lemonade rollback lemonade` returns to the models before. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. A file changed since the download keeps Lemonade's pod from starting instead, and `kubectl -n lemonade logs deploy/lemonade -c download` shows its `FAILED` line. Check the pin, or upgrade again with `--reset-then-reuse-values`: before it imports, the download Job deletes each file that differs from its pin, and the import downloads it again.
+- **A changed checkpoint, source, or recipe under the same name** makes the import fail. Lemonade keeps a model's definition. Give the changed model a new name, or remove the old one from `models` and upgrade first.
+- **Removing a model** from `models` deletes its files at that upgrade: the download Job deletes each model it downloaded that values no longer declare, and Lemonade's pod reads models and engine builds without writing them. Lemonade keeps a file that another model it knows still uses. With no models left, no Job runs, and the files stay until an upgrade declares a model again.
 - **Updates:** declared models never update themselves, and Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. To move a model to newer files, declare them under a new name, with their pins.
 
 ## Reach it from another computer
@@ -342,7 +339,7 @@ To make that the default for every model, set `settings.ctx_size=8192` in an upg
 
 **A model runs on the CPU, though the host has a GPU.** With `backend=auto`, Lemonade picks the best llama.cpp build already on the volume, and the download Job installs one only when there's none. So once only the CPU build is there, `auto` keeps using it. Set the backend you want, and give the pod the GPU again if you ran it on the CPU only: `--set backend=vulkan --set "devices.amd\.com/gpu=1"`, in an upgrade.
 
-**The host's disk fills up.** On K3s, the volume lives on the host's disk, under `/var/lib/rancher/k3s/storage` by default, and its size isn't enforced. Delete models you don't need with `kubectl -n lemonade exec deploy/lemonade -- lemonade delete <model>`, or install K3s with `--default-local-storage-path` pointing at a larger disk.
+**The host's disk fills up.** On K3s, the volume lives on the host's disk, under `/var/lib/rancher/k3s/storage` by default, and its size isn't enforced. Remove models you don't need from `models` and upgrade, or install K3s with `--default-local-storage-path` pointing at a larger disk.
 
 ## Questions
 

@@ -111,6 +111,50 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *for build in llamacpp: vllm:; do\n'
 
+  - it: deletes, before its imports, each model it recorded at its last success that values no longer declare
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\ndeclared=\$\(sed -n ''s/\.\*"model_name": "\\\(\.\*\\\)"\.\*/\\1/p'' /etc/lemonade/model-\*\.json\)\n\[ ! -e /var/lib/lemonade/lemon8s/models \] \|\| while read -r id; do\n *printf ''%s\\n'' "\$declared" \| grep -qxF "\$id" \|\| lemonade delete "\$id" \|\|\n.*\ndone < /var/lib/lemonade/lemon8s/models\n'
+
+  - it: deletes each pinned file that differs from its pin before its imports, which download it again
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\ndone < /var/lib/lemonade/lemon8s/models\nwhile read -r id role pins; do\n(.*\n){3} *\[ -z "\$root" \] \|\| \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p'' \| while read -r file; do rm -f "\$file"; done\)\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+
+  - it: records the models it declared only once it has downloaded and checked them, just before its revision
+    template: download.yaml
+    documentIndex: 2
+    release:
+      revision: 3
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\ndone < /etc/lemonade/models\.txt\n(.*\n)*mkdir -p /var/lib/lemonade/lemon8s\nprintf ''%s\\n'' "\$declared" > /var/lib/lemonade/lemon8s/models\.new\nmv /var/lib/lemonade/lemon8s/models\.new /var/lib/lemonade/lemon8s/models\necho 3 > /var/lib/lemonade/lemon8s-download\n$'
+
+  - it: installs the builds before it imports the models, since importing an flm model runs FastFlowLM's own download
+    template: download.yaml
+    documentIndex: 2
+    set:
+      models:
+        - name: Gemma3-1B-FLM
+          recipe: flm
+          checkpoints:
+            main:
+              checkpoint: gemma3:1b
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n *lemonade import "\$model"'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'lemonade import "\$model"(.*\n)*.*lemonade backends install'
+
   - it: also installs the build a model's recipeOptions name, once, and asks Lemonade only for defaults
     template: download.yaml
     documentIndex: 2
@@ -311,7 +355,10 @@ tests:
           pattern: '"replicas":0'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '!\$s->\{terminatingReplicas\}'
+          pattern: '\n *call -G --data-urlencode "labelSelector=app\.kubernetes\.io/component=lemonade,app\.kubernetes\.io/instance=lemonade,app\.kubernetes\.io/name=lemon8s" \\\n *"https://\$host:\$KUBERNETES_SERVICE_PORT/api/v1/namespaces/lemonade/pods" \|\n *perl -MJSON::PP -0777 -ne ''exit !!@\{decode_json\(\$_\)->\{items\}\}''; do\n'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: terminatingReplicas
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
@@ -334,9 +381,9 @@ tests:
           pattern: '"replicas":1'
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: terminatingReplicas
+          pattern: /pods
 
-  - it: may only scale Lemonade's own Deployment, and read it
+  - it: may only scale Lemonade's own Deployment, read it, and list pods
     template: scale.yaml
     documentIndex: 1
     asserts:
@@ -353,6 +400,9 @@ tests:
               resources: [deployments]
               resourceNames: [lemonade]
               verbs: [get]
+            - apiGroups: [""]
+              resources: [pods]
+              verbs: [list]
 
   - it: lets the Jobs that stop and start Lemonade reach only the API server
     template: scale.yaml
@@ -405,13 +455,16 @@ tests:
       - notExists:
           path: spec.replicas
 
-  - it: leaves Lemonade's count to Kubernetes on an install without models
+  - it: runs Lemonade without models, on an install or an upgrade, since no Job starts it after a failed download
     template: deployment.yaml
     set:
       models: []
+    release:
+      upgrade: true
     asserts:
-      - notExists:
+      - equal:
           path: spec.replicas
+          value: 1
 
   - it: lets Lemonade reach nothing, with or without models
     template: networkpolicy.yaml
