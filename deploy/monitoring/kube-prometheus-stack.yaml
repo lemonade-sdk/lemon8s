@@ -86,8 +86,8 @@ prometheus-node-exporter:
         - sourceLabels: [__meta_kubernetes_pod_node_name]
           targetLabel: instance
 kube-state-metrics:
-  # Nodes, and the pods, Jobs, and ModelDeployments of Lemonnetes's namespace and this one: no
-  # other namespace's, whose pod names, such as a workspace's, can name a person.
+  # Nodes, and the pods, Jobs, Models, and ModelDeployments of Lemonnetes's namespace and this
+  # one: no other namespace's, whose pod names, such as a workspace's, can name a person.
   image:
     sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
   namespaces: lemonade,monitoring
@@ -98,7 +98,7 @@ kube-state-metrics:
   rbac:
     extraRules:
       - apiGroups: [l8s.io]
-        resources: [modeldeployments]
+        resources: [models, modeldeployments]
         verbs: [list, watch]
   customResourceState:
     enabled: true
@@ -106,6 +106,23 @@ kube-state-metrics:
       kind: CustomResourceStateMetrics
       spec:
         resources:
+          - groupVersionKind:
+              group: l8s.io
+              version: v1alpha1
+              kind: Model
+            metricNamePrefix: l8s_model
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              model_object: [metadata, name]
+            metrics:
+              - name: info
+                help: Each Model, by the name it's served as and its recipe, at 1.
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      model: [spec, name]
+                      recipe: [spec, recipe]
           - groupVersionKind:
               group: l8s.io
               version: v1alpha1

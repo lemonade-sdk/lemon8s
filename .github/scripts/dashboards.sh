@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install Prometheus and Perses with the dashboards playbook's commands, as written, and check
 # that each of the dashboard's queries, as Perses loaded it, answers through Perses as its panel
-# needs: data for a graph, one number for a stat, and nothing for a table of what's wrong.
+# needs: data for a graph, one number for a stat, and one row reading None for a table of what's
+# wrong. No query may fail.
 set -euo pipefail
 
 tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and Perses$/,/^## Open it$/p' |
@@ -24,11 +25,12 @@ jq -r '.spec.panels | to_entries[] | .key as $panel | .value.spec.plugin.kind as
 [ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -c '^ *query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
 prometheus=$perses/proxy/globaldatasources/prometheus/api/v1
 
-# The tables of what's wrong list nothing on a healthy cluster, as CI's is once the stack is up.
-empty='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
+# The tables of what's wrong hold one row reading None on a healthy cluster, as CI's is once the stack is up.
+healthy='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
 # A runner has no AMD GPU, so node-exporter's drm collector and Lemonade find none to report, and no sensors for
-# hwmon's; and whether a container restarted within the hour depends on the run.
-any='node_drm_|node_hwmon_|lemonade_vram_used_gb|kube_pod_container_status_restarts_total'
+# hwmon's; whether a container restarted within the hour depends on the run; and with no request since Prometheus
+# started, as in CI, a percentile or a share of requests has nothing to divide.
+any='node_drm_|node_hwmon_|lemonade_vram_used_gb|kube_pod_container_status_restarts_total|histogram_quantile|lemonade_model_cache_tokens_total'
 
 while IFS=$'\t' read -r panel kind query; do
   found=
@@ -57,8 +59,9 @@ while IFS=$'\t' read -r panel kind query; do
     answer=$(curl -fsS --data-urlencode "query=${query//\$__rate_interval/1m}" "$prometheus/query") || answer='{}'
     if jq -e '.status == "success"' <<< "$answer" >/dev/null; then
       found=$(jq '.data.result | length' <<< "$answer" | tr -d '\r')
-      if [[ $panel =~ $empty ]]; then
-        [ "$found" = 0 ] && answered=true
+      if [[ $panel =~ $healthy ]]; then
+        jq -e '.data.result | length == 1 and (.[0].metric | to_entries | any(.value | startswith("None")))' <<< "$answer" >/dev/null &&
+          answered=true
       elif [ "$kind" = StatChart ]; then
         # A stat shows one number per query.
         [ "$found" = 1 ] && answered=true
