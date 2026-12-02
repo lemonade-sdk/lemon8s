@@ -229,6 +229,9 @@
         },
         "type": {
           "enum": ["LoadBalancer", "NodePort", "ClusterIP"]
+        },
+        "externalTrafficPolicy": {
+          "enum": ["", "Cluster", "Local"]
         }
       }
     },

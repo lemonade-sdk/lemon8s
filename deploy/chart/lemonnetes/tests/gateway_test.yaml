@@ -79,6 +79,63 @@ tests:
           path: spec.selector["app.kubernetes.io/component"]
           value: gateway
 
+  - it: leaves the gateway's externalTrafficPolicy to Kubernetes unless told
+    template: service.yaml
+    documentIndex: 0
+    asserts:
+      - notExists:
+          path: spec.externalTrafficPolicy
+
+  - it: keeps clients' addresses with externalTrafficPolicy Local on a LoadBalancer
+    template: service.yaml
+    documentIndex: 0
+    set:
+      service.externalTrafficPolicy: Local
+    asserts:
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+
+  - it: keeps clients' addresses with externalTrafficPolicy Local on a NodePort
+    template: service.yaml
+    documentIndex: 0
+    set:
+      service.type: NodePort
+      service.externalTrafficPolicy: Local
+    asserts:
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+
+  - it: refuses externalTrafficPolicy on a ClusterIP Service, which Kubernetes rejects
+    template: service.yaml
+    set:
+      service.type: ClusterIP
+      service.externalTrafficPolicy: Local
+    asserts:
+      - failedTemplate:
+          errorPattern: "service.externalTrafficPolicy needs service.type LoadBalancer or NodePort"
+
+  - it: refuses externalTrafficPolicy without the gateway, whose Service it sets
+    template: service.yaml
+    set:
+      gateway.enabled: false
+      service.externalTrafficPolicy: Local
+    asserts:
+      - failedTemplate:
+          errorPattern: "service.externalTrafficPolicy sets the gateway's Service"
+
+  - it: refuses an externalTrafficPolicy Kubernetes doesn't have
+    template: service.yaml
+    set:
+      service.externalTrafficPolicy: local
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/service/externalTrafficPolicy'"
+
   - it: labels Lemonade's own Service as an engine's, so control sees its readiness
     template: service.yaml
     documentIndex: 1

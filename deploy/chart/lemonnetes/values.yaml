@@ -66,8 +66,8 @@ gateway:
   # a stream as cut off after 10 minutes of silence, or this long if it's longer.
   idleTimeoutSeconds: 60
   # Connections one address may hold at once, of the gateway's 512, before any key is checked.
-  # With a LoadBalancer that rewrites clients' addresses, every client shares one; set the Service's
-  # externalTrafficPolicy to Local where the distribution supports it.
+  # With a LoadBalancer that rewrites clients' addresses, every client shares one; where the
+  # distribution supports it, --set service.externalTrafficPolicy=Local keeps them apart.
   connectionsPerSource: 64
   # The API server's addresses and ports, which NetworkPolicies let the gateway reach, and with
   # models, the Jobs that stop and start Lemonade. Empty: read at install from the default
@@ -110,6 +110,9 @@ deviceGroups: null
 service:
   port: 13308
   type: LoadBalancer
+  # The gateway's externalTrafficPolicy: Local keeps clients' addresses, where the distribution
+  # supports it. Empty: Kubernetes's default, Cluster.
+  externalTrafficPolicy: ""
 
 apiKey:
   # Lemonade's own keys, which only the gateway (api-key) and an operator in the pod
