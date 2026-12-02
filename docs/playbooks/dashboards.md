@@ -33,7 +33,7 @@ The same commands work in [Rancher Desktop](lemonade-on-kubernetes.md#run-it-on-
 
 ## What each graph shows
 
-Each host is a line, named for its node, and each engine is a line, named for its ModelDeployment, which `kubectl -n lemonade get modeldeployments` lists.
+In the graphs, each host is a line, named for its node, and each engine is a line, named for its ModelDeployment, which `kubectl -n lemonade get modeldeployments` lists. A stat shows how many are ready, of how many, and a table lists only what's wrong, so it's empty when all is well.
 
 | Graph | What it shows |
 | --- | --- |
@@ -43,11 +43,13 @@ Each host is a line, named for its node, and each engine is a line, named for it
 | Memory used | System memory in use on each host, by all its processes. |
 | CPU and GPU temperature | The hottest sensor of each host's CPU and AMD GPU, in °C. Empty on a host whose kernel reports no such sensor, as in a virtual machine. |
 | Power | Watts each host's sensors report: an AMD GPU's, which on an APU, such as a Strix Halo, is the whole chip's. Empty on a host that reports none. The CPU's RAPL counters aren't shown: the kernel lets only root read them, and node-exporter doesn't run as root. |
-| Nodes ready | Whether each node is Ready. |
-| Engines ready | Whether control finds each engine ready, by its ModelDeployment's Ready condition, with the condition's reason: `EngineReady`, or why not, such as `NodeNotReady` or `EndpointNotReady`, which `kubectl -n lemonade describe modeldeployments` explains. |
-| Pods not ready | Pods running or pending in `lemonade` and `monitoring` that aren't Ready, and the reason each waiting container gives, such as `CrashLoopBackOff`. |
-| Restarts | Container restarts in each of those pods over the last hour. |
-| Model download | The download Job's pods running, succeeded, and failed. It runs at each install and upgrade, while Lemonade is stopped. |
+| Nodes ready | How many nodes are Ready, of all the cluster's nodes. |
+| Engines ready | How many engines control finds ready, of all the ModelDeployments. |
+| Model download | The download Job, which runs at each install and upgrade while Lemonade is stopped: running, succeeded, or failed. |
+| Nodes not ready | Each node that isn't Ready, with its Ready condition's status, `false` or `unknown`, and each cordoned node. kube-state-metrics reports no reason for a node's condition; `kubectl describe node` shows it. Empty when all is well. |
+| Engines not ready | Each engine control doesn't find ready, with its node and the reason, such as `NodeNotReady` or `EndpointNotReady`, which `kubectl -n lemonade describe modeldeployments` explains. Empty when every engine is ready. |
+| Pods not ready | Each pod running or pending in `lemonade` and `monitoring` that isn't Ready, with its phase and the reason a container of it is waiting, such as `CrashLoopBackOff` or `ImagePullBackOff`. Empty when every such pod is Ready. |
+| Restarts | Each pod there whose containers restarted in the last hour, and how many times. Empty when none did. |
 | Users and sessions | How many Users, and sessions open or not yet ended, control knows. |
 | Tokens per second | Tokens each engine generated, and prompt tokens it read, as its answers report them. A streamed chat completion reports none unless its client asks with `stream_options.include_usage`. |
 | Requests in each engine | Requests each engine is running, up to `engineParallel`, and those waiting for a turn. |
