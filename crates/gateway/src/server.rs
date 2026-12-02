@@ -881,19 +881,40 @@ mod tests {
         (ana, session, model, deployment, node, slice)
     }
 
-    #[tokio::test]
-    async fn a_request_whose_client_leaves_before_the_engine_answers_is_ended() {
-        let (control, _sessions) = control();
+    /// A gateway over `control` whose every engine is `engine`, a listener the test answers on.
+    async fn gateway_and_engine(control: Control) -> (Arc<Gateway>, tokio::net::TcpListener) {
         let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = engine.local_addr().unwrap();
         let gateway = Arc::new(Gateway::new(
-            control.clone(),
+            control,
             "lemonade-key".to_owned(),
             Box::new(move |_| format!("http://{address}")),
             ROOMY,
             IDLE,
             PARALLEL,
         ));
+        (gateway, engine)
+    }
+
+    /// A request the gateway sent on `socket`, through the last chunk of its body.
+    async fn received(socket: &mut tokio::net::TcpStream) -> String {
+        let mut received = Vec::new();
+        while !received.ends_with(b"\r\n0\r\n\r\n") {
+            let mut chunk = [0u8; 4096];
+            let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(n > 0, "{}", String::from_utf8_lossy(&received));
+            received.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8(received).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_client_leaves_before_the_engine_answers_is_ended() {
+        let (control, _sessions) = control();
+        let (gateway, engine) = gateway_and_engine(control.clone()).await;
         let request = Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {KEY}"))
             .body(Full::new(Bytes::from_static(
@@ -916,16 +937,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_whose_request_no_longer_passes_at_its_end_is_withheld() {
         let (control, mut sessions) = control();
-        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = engine.local_addr().unwrap();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            Box::new(move |_| format!("http://{address}")),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let (gateway, engine) = gateway_and_engine(control).await;
         let request = Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {KEY}"))
             .body(Full::new(Bytes::from_static(
@@ -934,8 +946,7 @@ mod tests {
             .unwrap();
         let call = tokio::spawn(gateway.handle(request));
         let (mut socket, _) = engine.accept().await.unwrap();
-        let mut received = [0u8; 4096];
-        assert!(socket.read(&mut received).await.unwrap() > 0);
+        received(&mut socket).await;
         sessions.apply_watcher_event(&watcher::Event::Delete(objects().1));
         let answer =
             r#"{"model": "user.engine-finance", "choices": [{"message": {"content": "42"}}]}"#;
@@ -958,27 +969,12 @@ mod tests {
     #[tokio::test]
     async fn a_request_after_a_streamed_answer_reaches_the_engine_on_a_new_connection() {
         let (control, _sessions) = control();
-        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = engine.local_addr().unwrap();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            Box::new(move |_| format!("http://{address}")),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let (gateway, engine) = gateway_and_engine(control).await;
         // As Lemonade does, it answers each connection's first request, then closes it at the next.
         let lemonade = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = engine.accept().await.unwrap();
-                let mut received = Vec::new();
-                while !received.ends_with(b"\r\n0\r\n\r\n") {
-                    let mut chunk = [0u8; 4096];
-                    let n = socket.read(&mut chunk).await.unwrap();
-                    assert!(n > 0);
-                    received.extend_from_slice(&chunk[..n]);
-                }
+                received(&mut socket).await;
                 let answer = "data: [DONE]\n\n";
                 socket
                     .write_all(
@@ -1012,16 +1008,7 @@ mod tests {
     #[tokio::test]
     async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_as_it_came() {
         let (control, _sessions) = control();
-        let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = engine.local_addr().unwrap();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            Box::new(move |_| format!("http://{address}")),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let (gateway, engine) = gateway_and_engine(control).await;
         let body = json!({
             "model": "Qwen3-0.6B",
             "max_tokens": 32,
@@ -1048,18 +1035,7 @@ mod tests {
         assert_eq!(models.status(), StatusCode::OK);
         let call = tokio::spawn(gateway.handle(request("/v1/messages")));
         let (mut socket, _) = engine.accept().await.unwrap();
-        let mut received = Vec::new();
-        // The body comes as one chunk of a chunked request.
-        while !received.ends_with(b"\r\n0\r\n\r\n") {
-            let mut chunk = [0u8; 4096];
-            let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk))
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(n > 0, "{}", String::from_utf8_lossy(&received));
-            received.extend_from_slice(&chunk[..n]);
-        }
-        let text = String::from_utf8(received).unwrap();
+        let text = received(&mut socket).await;
         assert!(text.starts_with("POST /v1/messages HTTP/1.1"), "{text}");
         let (start, end) = (text.find('{').unwrap(), text.rfind('}').unwrap());
         let sent: Value = serde_json::from_str(&text[start..=end]).unwrap();

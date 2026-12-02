@@ -7,7 +7,6 @@ import os
 import pathlib
 import subprocess
 import time
-import urllib.error
 import urllib.request
 
 import fastjsonschema
@@ -177,31 +176,6 @@ def stream(
     return headers, events, first_content or started, time.monotonic()
 
 
-def messages_call(
-    gateway: Lemonade, body: dict, key: str
-) -> tuple[int, dict, email.message.Message]:
-    """Sends one Messages API request with its key as `x-api-key`, as Anthropic's SDKs do.
-
-    Args:
-        gateway: The gateway.
-        body: The request.
-        key: The key to send.
-
-    Returns:
-        The HTTP status, the decoded body, and the response headers.
-    """
-    request = gateway.request("/v1/messages", body, authorized=False)
-    request.add_header("x-api-key", key)
-    request.add_header("anthropic-version", "2023-06-01")
-    try:
-        with urllib.request.urlopen(
-            request, timeout=600, context=gateway.context
-        ) as answer:
-            return answer.status, json.load(answer), answer.headers
-    except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read() or b"{}"), error.headers
-
-
 def responses_text(response: dict) -> str:
     """The text of a Responses API answer's messages, without its reasoning."""
     return "".join(
@@ -257,8 +231,8 @@ def test_the_responses_api_answers_too(gateway, model, keys):
 
 
 def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, keys):
-    status, message, headers = messages_call(
-        gateway,
+    status, message, headers = gateway.call(
+        "/v1/messages",
         {
             "model": model,
             **MESSAGE,
@@ -272,7 +246,7 @@ def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, ke
             "thinking": {"type": "enabled", "budget_tokens": 1024},
             "metadata": {"user_id": "ana"},
         },
-        keys["finance"],
+        key=keys["finance"],
     )
     assert status == 200, message
     assert message["type"] == "message", message
@@ -319,7 +293,7 @@ def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
         "tools": [{**MULTIPLY, "cache_control": {"type": "ephemeral"}}],
         "messages": [{"role": "user", "content": "What is 7 times 6? /no_think"}],
     }
-    status, called, _ = messages_call(gateway, asked, keys["finance"])
+    status, called, _ = gateway.call("/v1/messages", asked, key=keys["finance"])
     assert status == 200, called
     assert called["stop_reason"] == "tool_use", called
     (call,) = [block for block in called["content"] if block["type"] == "tool_use"]
@@ -338,7 +312,7 @@ def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
             ],
         },
     ]
-    status, answered, _ = messages_call(gateway, asked, keys["finance"])
+    status, answered, _ = gateway.call("/v1/messages", asked, key=keys["finance"])
     assert status == 200, answered
     assert answered["stop_reason"] == "end_turn", answered
     assert "42" in answered["content"][0]["text"], answered
@@ -347,8 +321,8 @@ def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
 def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, keys):
     # A 1x1 PNG, which Lemonade drops from a tool result before the engine sees it.
     pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
-    status, answered, _ = messages_call(
-        gateway,
+    status, answered, _ = gateway.call(
+        "/v1/messages",
         {
             "model": model,
             "max_tokens": 128,
@@ -390,7 +364,7 @@ def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, k
                 },
             ],
         },
-        keys["finance"],
+        key=keys["finance"],
     )
     assert status == 200, answered
     assert "42" in answered["content"][0]["text"], answered
@@ -592,8 +566,8 @@ def test_fields_the_operator_owns_are_refused(
 def test_the_messages_api_refuses_the_operators_fields(
     gateway, model, keys, field, value
 ):
-    status, refused, headers = messages_call(
-        gateway, {"model": model, **MESSAGE, field: value}, keys["finance"]
+    status, refused, headers = gateway.call(
+        "/v1/messages", {"model": model, **MESSAGE, field: value}, key=keys["finance"]
     )
     assert status == 400, refused
     assert refused["type"] == "error", refused
@@ -604,8 +578,8 @@ def test_the_messages_api_refuses_the_operators_fields(
 
 def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
     question = MESSAGE["messages"][0]["content"]
-    status, message, _ = messages_call(
-        gateway,
+    status, message, _ = gateway.call(
+        "/v1/messages",
         {
             "model": model,
             **MESSAGE,
@@ -629,7 +603,7 @@ def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
                 {"role": "system", "content": "Answer in French."},
             ],
         },
-        keys["finance"],
+        key=keys["finance"],
     )
     assert status == 200, message
     assert "42" in message["content"][0]["text"], message
