@@ -96,6 +96,8 @@ zot:
   httpGet:
     scheme: HTTPS
   mountConfig: true
+  # A layer is one model file or one build directory, up to tens of GB, so the timeouts give a
+  # push or a pull an hour, where zot ends one after a minute by default.
   configFiles:
     config.json: |-
       {
@@ -104,6 +106,8 @@ zot:
         "http": {
           "address": "0.0.0.0",
           "port": "5000",
+          "readTimeout": "1h",
+          "writeTimeout": "1h",
           "tls": {"cert": "/tls/tls.crt", "key": "/tls/tls.key"},
           "auth": {"htpasswd": {"path": "/htpasswd/htpasswd"}},
           "accessControl": {
