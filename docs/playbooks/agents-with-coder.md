@@ -50,7 +50,7 @@ export CODER_CONFIG_DIR=$PWD/.demo/coder-config PATH=$PWD/.demo/bin:$PATH
 ```
 
 1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username lee --email lee@example.com`, which prints their password.
-2. Give them a lemon8s User, with the tags they're cleared for, as the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) do, then issue their key straight into the Secret their workspaces read, named for their Coder username:
+2. Give them a lemon8s User, with the tags they're cleared for, as the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) do, then issue their key straight into the Secret their workspaces read, named for their Coder username in lowercase, since Kubernetes names can't hold capitals, so `Lee`'s is `lemon8s-key-lee`:
 
    ```bash
    kubectl -n agents create secret generic lemon8s-key-lee --from-literal=key="$(KUBECONFIG=.demo/operator.json lemon8s -n lemonade session create --user lee --expires 30d)"

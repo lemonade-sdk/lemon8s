@@ -138,7 +138,7 @@ resource "kubernetes_deployment_v1" "main" {
             name = "ANTHROPIC_AUTH_TOKEN"
             value_from {
               secret_key_ref {
-                name = "lemon8s-key-${data.coder_workspace_owner.me.name}"
+                name = "lemon8s-key-${lower(data.coder_workspace_owner.me.name)}"
                 key  = "key"
               }
             }
