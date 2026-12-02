@@ -416,7 +416,7 @@ impl Gateway {
         let deployment = Name::new(candidate.deployment.as_str()).map_err(|_| not_ready())?;
         // The engine as dispatch authorized it, which may have changed since the request opened.
         let engine = self.control.dispatch(&key, guard.request, &deployment)?;
-        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment))?);
+        let sent = Bytes::from(checked.body_for(&format!("user.{}", engine.deployment)));
         drop(checked);
         drop(body);
         let upstream = Request::post(format!(
@@ -1014,7 +1014,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_without_what_is_stripped() {
+    async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_as_it_came() {
         let (control, _sessions) = control();
         let engine = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = engine.local_addr().unwrap();
@@ -1067,15 +1067,9 @@ mod tests {
         assert!(text.starts_with("POST /v1/messages HTTP/1.1"), "{text}");
         let (start, end) = (text.find('{').unwrap(), text.rfind('}').unwrap());
         let sent: Value = serde_json::from_str(&text[start..=end]).unwrap();
-        assert_eq!(
-            sent,
-            json!({
-                "model": "user.engine-finance",
-                "max_tokens": 32,
-                "system": [{"type": "text", "text": "Be brief."}],
-                "messages": [{"role": "user", "content": "What is 7 times 6?"}]
-            })
-        );
+        let mut expected = body.clone();
+        expected["model"] = json!("user.engine-finance");
+        assert_eq!(sent, expected);
         let answer = r#"{"type": "message", "model": "user.engine-finance", "content": [{"type": "text", "text": "42"}]}"#;
         socket
             .write_all(

@@ -1,16 +1,16 @@
 //! What the gateway lets through in a request body, and what it sets itself (R10): no fields that
-//! steer Lemonade's engines or their prompt cache, on the Responses API nothing that reaches a
-//! stored conversation, and on the Messages API no cache hints or caller metadata.
+//! steer Lemonade's engines or their prompt cache, and on the Responses API nothing that reaches a
+//! stored conversation.
 //!
 //! A body is never built into a tree: its top-level fields stay the raw JSON they came in, and
-//! the Responses API's input items and the Messages API's messages, blocks, and tools are read one
-//! at a time, so a body takes about its own size in memory however it's shaped.
+//! the Responses API's input items are checked one at a time, so a body takes about its own size
+//! in memory however it's shaped.
 
 use std::fmt;
 
 use http::StatusCode;
 use serde::Deserialize;
-use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use serde_json::error::Category;
 use serde_json::value::RawValue;
@@ -46,18 +46,6 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
     "function_call",
     "function_call_output",
     "reasoning",
-];
-
-/// Messages API fields that clients such as Claude Code send and Lemonade doesn't apply to local
-/// models: dropped, so a relayed provider doesn't get them either. Each block and tool also loses
-/// its `cache_control`.
-const STRIPPED: [&str; 3] = ["cache_control", "metadata", "context_management"];
-
-/// The Messages API's lists of objects, by their top-level field.
-const LISTS: [(&str, List); 3] = [
-    ("messages", List::Messages),
-    ("system", List::Flat),
-    ("tools", List::Flat),
 ];
 
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
@@ -178,95 +166,6 @@ impl<'de> Deserialize<'de> for InputItems {
     }
 }
 
-/// A list in a Messages API body whose objects may carry `cache_control`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum List {
-    Messages,
-    /// A message's content blocks, a tool result among them.
-    Blocks,
-    /// The system prompt's blocks, a tool result's, or the tools.
-    Flat,
-}
-
-/// Reads a list one item at a time, and with `out`, writes each there: an object without its
-/// `cache_control`, and anything else as it came, for Lemonade to drop.
-struct Objects<'o> {
-    list: List,
-    out: Option<&'o mut Vec<u8>>,
-}
-
-impl<'de> DeserializeSeed<'de> for Objects<'_> {
-    type Value = Result<(), Refusal>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_seq(self)
-    }
-}
-
-impl<'de> Visitor<'de> for Objects<'_> {
-    type Value = Result<(), Refusal>;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a list")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(mut self, mut items: A) -> Result<Self::Value, A::Error> {
-        let nested = match self.list {
-            List::Messages => Some(List::Blocks),
-            List::Blocks => Some(List::Flat),
-            List::Flat => None,
-        };
-        let content = |key: &str, value: &RawValue| {
-            nested.filter(|_| key == "content" && value.get().starts_with('['))
-        };
-        let mut refused = None;
-        let mut separator = b'[';
-        while let Some(item) = items.next_element::<&'de RawValue>()? {
-            if refused.is_some() {
-                continue;
-            }
-            if let Some(out) = self.out.as_deref_mut() {
-                out.push(separator);
-            }
-            separator = b',';
-            let Ok(TopLevel(fields)) = serde_json::from_str::<TopLevel>(item.get()) else {
-                if let Some(out) = self.out.as_deref_mut() {
-                    out.extend_from_slice(item.get().as_bytes());
-                }
-                continue;
-            };
-            refused = fields
-                .and_then(|fields| match self.out.as_deref_mut() {
-                    Some(out) => object(out, &fields, &["cache_control"], &[], content),
-                    None => fields.iter().try_for_each(|(key, value)| {
-                        content(key, value).map_or(Ok(()), |list| objects(value.get(), list, None))
-                    }),
-                })
-                .err();
-        }
-        if let Some(out) = self.out {
-            if separator == b'[' {
-                out.push(separator);
-            }
-            out.push(b']');
-        }
-        Ok(refused.map_or(Ok(()), Err))
-    }
-}
-
-/// Reads `list` from its JSON, `raw`, as `Objects` does.
-fn objects(raw: &str, list: List, out: Option<&mut Vec<u8>>) -> Result<(), Refusal> {
-    Objects { list, out }
-        .deserialize(&mut serde_json::Deserializer::from_str(raw))
-        .unwrap_or_else(|_| {
-            Err(Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_body",
-                "a list in the body isn't one",
-            ))
-        })
-}
-
 /// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     let fields = top_level(body)?;
@@ -313,13 +212,6 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             }
         }
     }
-    if route == Route::Messages {
-        for (field, list) in LISTS {
-            if let Some(value) = raw(field).filter(|v| v.starts_with('[')) {
-                objects(value, list, None)?;
-            }
-        }
-    }
     Ok(Checked {
         route,
         fields,
@@ -327,15 +219,13 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     })
 }
 
-/// Writes an object of `fields` as they came in, without `replaced`, then `extra`, to `out`. A field
-/// that `list` names a list of objects is written as `objects` writes it.
-fn object(
-    out: &mut Vec<u8>,
-    fields: &[(String, &RawValue)],
-    replaced: &[&str],
-    extra: &[(&str, Value)],
-    list: impl Fn(&str, &RawValue) -> Option<List>,
-) -> Result<(), Refusal> {
+/// An object of `fields` as they came in, without `replaced`, then `extra`.
+fn object(fields: &[(String, &RawValue)], replaced: &[&str], extra: &[(&str, Value)]) -> Vec<u8> {
+    let size = fields
+        .iter()
+        .map(|(k, v)| k.len() + v.get().len() + 4)
+        .sum::<usize>();
+    let mut out = Vec::with_capacity(size + 128);
     out.push(b'{');
     for (key, value) in fields
         .iter()
@@ -343,10 +233,7 @@ fn object(
     {
         out.extend_from_slice(Value::String(key.clone()).to_string().as_bytes());
         out.push(b':');
-        match list(key, value) {
-            Some(list) => objects(value.get(), list, Some(out))?,
-            None => out.extend_from_slice(value.get().as_bytes()),
-        }
+        out.extend_from_slice(value.get().as_bytes());
         out.push(b',');
     }
     for (key, value) in extra {
@@ -356,56 +243,31 @@ fn object(
         out.pop();
     }
     out.push(b'}');
-    Ok(())
+    out
 }
 
 impl Checked<'_> {
-    /// The body to send the engine: `model` set to the engine's name in Lemonade, on the
-    /// Responses API nothing stored, and on the Messages API without what it strips.
-    pub fn body_for(&self, engine_model: &str) -> Result<Vec<u8>, Refusal> {
-        let size = self
-            .fields
-            .iter()
-            .map(|(k, v)| k.len() + v.get().len() + 4)
-            .sum::<usize>();
-        let mut out = Vec::with_capacity(size + 128);
+    /// The body to send the engine: `model` set to the engine's name in Lemonade, and on the
+    /// Responses API nothing stored.
+    pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
         let mut extra = vec![("model", Value::String(engine_model.to_owned()))];
-        let mut replaced = vec!["model"];
-        match self.route {
-            Route::ChatCompletions => {}
-            Route::Responses => {
-                extra.push(("store", Value::Bool(false)));
-                replaced.push("store");
-            }
-            Route::Messages => replaced.extend(STRIPPED),
+        if self.route == Route::Responses {
+            extra.push(("store", Value::Bool(false)));
         }
-        object(&mut out, &self.fields, &replaced, &extra, |key, value| {
-            LISTS
-                .iter()
-                .find(|(field, _)| *field == key)
-                .filter(|_| self.route == Route::Messages && value.get().starts_with('['))
-                .map(|(_, list)| *list)
-        })?;
-        Ok(out)
+        object(&self.fields, &["model", "store"], &extra)
     }
 }
 
 /// An answer with its `model` set to `model`, if it's an object that names one.
 pub fn with_model(answer: &[u8], model: &str) -> Option<Vec<u8>> {
     let fields = top_level(answer).ok()?;
-    if !fields.iter().any(|(k, _)| k == "model") {
-        return None;
-    }
-    let mut out = Vec::with_capacity(answer.len() + model.len() + 16);
-    object(
-        &mut out,
-        &fields,
-        &["model"],
-        &[("model", Value::String(model.to_owned()))],
-        |_, _| None,
-    )
-    .ok()?;
-    Some(out)
+    fields.iter().any(|(k, _)| k == "model").then(|| {
+        object(
+            &fields,
+            &["model"],
+            &[("model", Value::String(model.to_owned()))],
+        )
+    })
 }
 
 #[cfg(test)]
@@ -417,7 +279,7 @@ mod tests {
     fn sent(route: Route, body: &Value) -> Value {
         let bytes = body.to_string();
         let checked = check(route, bytes.as_bytes()).unwrap();
-        serde_json::from_slice(&checked.body_for("user.engine").unwrap()).unwrap()
+        serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
     }
 
     fn refused(route: Route, body: &str) -> &'static str {
@@ -470,6 +332,22 @@ mod tests {
                 assert_eq!(refused(route, &body), "operator_field", "{field}");
             }
         }
+    }
+
+    #[test]
+    fn messages_go_to_the_engine_as_they_came_but_for_the_model() {
+        let body = json!({
+            "model": "Qwen3-0.6B",
+            "max_tokens": 64,
+            "thinking": {"type": "enabled", "budget_tokens": 1024},
+            "metadata": {"user_id": "ana"},
+            "container": "container_1",
+            "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "text", "data": "42"}}]}]
+        });
+        let mut expected = body.clone();
+        expected["model"] = json!("user.engine");
+        assert_eq!(sent(Route::Messages, &body), expected);
     }
 
     #[test]
@@ -531,7 +409,7 @@ mod tests {
         );
         let checked = check(Route::ChatCompletions, numbers.as_bytes()).unwrap();
         assert_eq!(checked.fields.len(), 2);
-        assert!(checked.body_for("user.engine").unwrap().len() < numbers.len() + 64);
+        assert!(checked.body_for("user.engine").len() < numbers.len() + 64);
         let items = format!(
             r#"{{"model": "m", "input": [{}{{"role": "user"}}]}}"#,
             r#"{"role": "user"},"#.repeat(1 << 18)
@@ -544,135 +422,7 @@ mod tests {
         );
         let checked = check(Route::ChatCompletions, deep.as_bytes()).unwrap();
         assert_eq!(checked.fields.len(), 2);
-        assert!(checked.body_for("user.engine").unwrap().len() < deep.len() + 64);
-    }
-
-    #[test]
-    fn messages_go_to_the_engine_with_thinking_but_without_cache_hints_or_metadata() {
-        let messages = sent(
-            Route::Messages,
-            &json!({
-                "model": "m",
-                "max_tokens": 64,
-                "cache_control": {"type": "ephemeral"},
-                "thinking": {"type": "enabled", "budget_tokens": 1024},
-                "metadata": {"user_id": "ana"},
-                "context_management": {"edits": []},
-                "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
-                "tools": [{
-                    "name": "multiply",
-                    "input_schema": {"type": "object", "properties": {"cache_control": {"type": "string"}}},
-                    "cache_control": {"type": "ephemeral"}
-                }],
-                "messages": [
-                    {"role": "user", "content": "What is 7 times 6?"},
-                    {"role": "assistant", "content": [
-                        {"type": "text", "text": "Let me check."},
-                        {"type": "tool_use", "id": "t1", "name": "multiply", "input": {"cache_control": "kept"}}
-                    ]},
-                    {"role": "user", "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": "t1",
-                        "content": [
-                            {"type": "text", "text": "42", "cache_control": {"type": "ephemeral"}},
-                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}, "cache_control": {"type": "ephemeral"}}
-                        ],
-                        "cache_control": {"type": "ephemeral"}
-                    }]}
-                ]
-            }),
-        );
-        assert_eq!(
-            messages,
-            json!({
-                "model": "user.engine",
-                "max_tokens": 64,
-                "thinking": {"type": "enabled", "budget_tokens": 1024},
-                "system": [{"type": "text", "text": "Be brief."}],
-                "tools": [{
-                    "name": "multiply",
-                    "input_schema": {"type": "object", "properties": {"cache_control": {"type": "string"}}}
-                }],
-                "messages": [
-                    {"role": "user", "content": "What is 7 times 6?"},
-                    {"role": "assistant", "content": [
-                        {"type": "text", "text": "Let me check."},
-                        {"type": "tool_use", "id": "t1", "name": "multiply", "input": {"cache_control": "kept"}}
-                    ]},
-                    {"role": "user", "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": "t1",
-                        "content": [
-                            {"type": "text", "text": "42"},
-                            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
-                        ]
-                    }]}
-                ]
-            })
-        );
-        let empty = sent(
-            Route::Messages,
-            &json!({"model": "m", "messages": [], "system": "Be brief.", "tools": []}),
-        );
-        assert_eq!(
-            empty,
-            json!({"model": "user.engine", "messages": [], "system": "Be brief.", "tools": []})
-        );
-    }
-
-    #[test]
-    fn messages_pass_on_the_fields_and_blocks_lemonade_drops_itself() {
-        let body = json!({
-            "model": "m",
-            "container": "container_1",
-            "service_tier": "auto",
-            "system": [{"type": "document", "source": {"type": "text", "data": "42"}}],
-            "tools": [{"type": "web_search_20260209", "name": "web_search", "cache_control": {"type": "ephemeral"}}],
-            "messages": [
-                "not a message",
-                {"role": "system", "content": "Be brief."},
-                {"role": "user", "content": [
-                    {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}},
-                    {"type": "tool_reference", "tool_name": "multiply", "cache_control": {"type": "ephemeral"}},
-                    {"type": "tool_result", "tool_use_id": "t", "content": [{"type": "document"}, 1]},
-                    7
-                ]}
-            ]
-        });
-        let mut expected = body.clone();
-        expected["model"] = json!("user.engine");
-        expected["tools"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("cache_control");
-        expected["messages"][2]["content"][1]
-            .as_object_mut()
-            .unwrap()
-            .remove("cache_control");
-        assert_eq!(sent(Route::Messages, &body), expected);
-    }
-
-    #[test]
-    fn a_block_with_a_field_twice_is_refused() {
-        let body = r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "text", "text": "a", "text": "b"}]}]}"#;
-        assert_eq!(refused(Route::Messages, body), "duplicate_field");
-    }
-
-    #[test]
-    fn messages_of_many_small_blocks_take_no_more_than_their_size() {
-        let body = format!(
-            r#"{{"model": "m", "messages": [{{"role": "user", "content": [{}{{"type": "text", "text": "a"}}]}}]}}"#,
-            r#"{"type": "text", "text": "a", "cache_control": {"type": "ephemeral"}},"#
-                .repeat(1 << 16)
-        );
-        let checked = check(Route::Messages, body.as_bytes()).unwrap();
-        let sent = checked.body_for("user.engine").unwrap();
-        assert!(sent.len() < body.len());
-        let sent: Value = serde_json::from_slice(&sent).unwrap();
-        assert_eq!(
-            sent["messages"][0]["content"].as_array().unwrap().len(),
-            (1 << 16) + 1
-        );
+        assert!(checked.body_for("user.engine").len() < deep.len() + 64);
     }
 
     #[test]
