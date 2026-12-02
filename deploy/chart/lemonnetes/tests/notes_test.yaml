@@ -6,6 +6,7 @@ release:
   namespace: ai
 set:
   service.port: 13310
+  gateway.image: l8s-gateway:test
 tests:
   - it: names this release, its namespace, its port, and its Secret, without the gateway
     set:
@@ -44,3 +45,70 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: "Declare some"
+
+  - it: names the gateway's rollout, Service, certificate, and key, and its HTTPS URL
+    asserts:
+      - matchRegexRaw:
+          pattern: "kubectl -n ai rollout status deploy/team-ai-gateway\n"
+      - matchRegexRaw:
+          pattern: "kubectl -n ai get service team-ai\n"
+      - matchRegexRaw:
+          pattern: "kubectl -n ai get secret team-ai-gateway-tls -o jsonpath='\\{\\.data\\.ca\\\\\\.crt\\}' \\| base64 -d > l8s-ca\\.pem\n"
+      - matchRegexRaw:
+          pattern: "l8s -n ai session create --user ana\n"
+      - matchRegexRaw:
+          pattern: "OPENAI_BASE_URL=https://<address>:13310/v1\n"
+      - notMatchRegexRaw:
+          pattern: "port-forward"
+      - notMatchRegexRaw:
+          pattern: "lemonade load"
+
+  - it: says l8s-ca.pem is the gateway's own certificate without cert-manager
+    asserts:
+      - matchRegexRaw:
+          pattern: "l8s-ca\\.pem is the gateway's own self-signed certificate"
+      - notMatchRegexRaw:
+          pattern: "is a CA that may vouch"
+
+  - it: says l8s-ca.pem is a CA for the gateway's names alone with cert-manager
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts:
+      - matchRegexRaw:
+          pattern: "l8s-ca\\.pem is a CA that may vouch only for the gateway's names and addresses"
+      - notMatchRegexRaw:
+          pattern: "self-signed"
+
+  - it: says l8s-ca.pem is the gateway's own certificate when told to use the chart's, even with cert-manager
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    set:
+      tls.source: chart
+    asserts:
+      - matchRegexRaw:
+          pattern: "l8s-ca\\.pem is the gateway's own self-signed certificate"
+
+  - it: reads the certificate from a TLS Secret of your own, and says nothing of its source
+    set:
+      tls.existingSecret: team-cert
+    asserts:
+      - matchRegexRaw:
+          pattern: "get secret team-cert -o "
+      - notMatchRegexRaw:
+          pattern: "self-signed"
+      - notMatchRegexRaw:
+          pattern: "may vouch"
+
+  - it: names the node's address as the certificate's unless addresses are set
+    asserts:
+      - matchRegexRaw:
+          pattern: "must be in the certificate: the node's, unless you set\ntls\\.ipAddresses or tls\\.dnsNames"
+
+  - it: names the addresses set as the certificate's
+    set:
+      tls.ipAddresses: [192.0.2.10]
+    asserts:
+      - matchRegexRaw:
+          pattern: "must be in the certificate: one in tls\\.ipAddresses or tls\\.dnsNames"
