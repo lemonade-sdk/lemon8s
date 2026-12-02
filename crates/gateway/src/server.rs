@@ -667,7 +667,12 @@ where
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.inner.size_hint()
+        // Pings lengthen the body, so its length is known only without them.
+        if self.ping.is_some() {
+            SizeHint::default()
+        } else {
+            self.inner.size_hint()
+        }
     }
 }
 
@@ -1003,6 +1008,38 @@ mod tests {
             assert_eq!(body, "data: [DONE]\n\n");
         }
         lemonade.abort();
+    }
+
+    #[tokio::test]
+    async fn a_messages_stream_with_its_length_set_goes_on_unsized_with_its_pings() {
+        let (control, _sessions) = control();
+        let (gateway, engine) = gateway_and_engine(control).await;
+        let answer = "event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        let lemonade = tokio::spawn(async move {
+            let (mut socket, _) = engine.accept().await.unwrap();
+            received(&mut socket).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+                answer.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            // A prefill longer than a ping's interval.
+            tokio::time::sleep(PING_EVERY + Duration::from_millis(300)).await;
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            socket
+        });
+        let request = Request::post("/v1/messages")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Full::new(Bytes::from_static(
+                br#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#,
+            )))
+            .unwrap();
+        let response = gateway.handle(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(http_body::Body::size_hint(response.body()).exact(), None);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body, [PING, answer.as_bytes()].concat());
+        drop(lemonade.await.unwrap());
     }
 
     #[tokio::test]
