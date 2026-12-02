@@ -1886,6 +1886,39 @@ data: {"type":"message_start","message":{"content":[]}}
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_first_token_clock_starts_at_the_first_data_line_past_comments_and_pings() {
+        // As Lemonade streams the Responses API: a comment during prefill, then response.created.
+        let frames = stream::iter([Ok::<_, Infallible>(Frame::data(Bytes::from_static(
+            b": ping\n\n",
+        )))])
+        .chain(stream::once(async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(Frame::data(Bytes::from_static(
+                b"event: response.created\ndata: {\"type\":\"response.created\"}\n\ndata: [DONE]\n\n",
+            )))
+        }));
+        let firsts = Arc::new(StdMutex::new(Vec::new()));
+        let seen = Arc::clone(&firsts);
+        let started = Instant::now();
+        let mut body = Tracked::new(
+            StreamBody::new(Box::pin(frames)),
+            Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.first_event)),
+            IDLE,
+            true,
+            "Qwen3-0.6B".to_owned(),
+        );
+        let mut pings = 0;
+        while let Some(frame) = body.frame().await {
+            pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
+        }
+        assert_eq!(pings, 1);
+        assert_eq!(
+            *firsts.lock().unwrap(),
+            [Some(started + Duration::from_secs(2))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_messages_stream_ends_as_not_whole_after_its_silence_bound_despite_pings() {
         let ends = Arc::new(StdMutex::new(Vec::new()));
         let seen = Arc::clone(&ends);
