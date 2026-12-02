@@ -116,7 +116,7 @@ jobs:
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/lemon3s* "$RUNNER_TEMP/cli/$FILE"
           file "$RUNNER_TEMP/cli/$FILE" | tee "$RUNNER_TEMP/file"
-          if [[ $PLATFORM == linux/* ]] && ! grep -qE 'static(-pie)? linked' "$RUNNER_TEMP/file"; then
+          if [[ $PLATFORM == linux/* ]] && ! grep -qE 'statically linked|static-pie linked' "$RUNNER_TEMP/file"; then
             echo "::error::$FILE must be linked statically, to run on any distribution"
             exit 1
           fi
