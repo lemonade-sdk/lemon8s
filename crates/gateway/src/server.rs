@@ -540,6 +540,8 @@ struct Events {
     line: Vec<u8>,
     /// Whether the event being read ends an answer, once it has a field.
     event: Option<bool>,
+    /// Whether the last event closed by its blank line ends an answer; one left open is
+    /// discarded, as the event stream format says.
     ended: bool,
 }
 
@@ -566,10 +568,6 @@ impl Events {
             }
             self.line.clear();
         }
-    }
-
-    fn ended(&self) -> bool {
-        self.event.unwrap_or(self.ended)
     }
 }
 
@@ -600,7 +598,7 @@ impl<B> Tracked<B> {
 
     fn finish(&mut self, whole: bool) {
         if let Some(end) = self.end.take() {
-            end(whole);
+            end(whole && self.events.ended);
         }
     }
 }
@@ -619,8 +617,7 @@ where
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         match Pin::new(&mut self.inner).poll_frame(cx) {
             Poll::Ready(None) => {
-                let whole = self.events.ended();
-                self.finish(whole);
+                self.finish(true);
                 Poll::Ready(None)
             }
             Poll::Ready(Some(Ok(frame))) => {
@@ -629,8 +626,7 @@ where
                 }
                 // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                 if self.inner.is_end_stream() {
-                    let whole = self.events.ended();
-                    self.finish(whole);
+                    self.finish(true);
                 } else {
                     let deadline = Instant::now() + self.idle_timeout;
                     self.idle.as_mut().reset(deadline);
@@ -1358,6 +1354,8 @@ data: {"type":"message_start","message":{"content":[]}}
                 false,
             ),
             (vec!["data: [DONE]\n\ndata: {}\n\n"], false),
+            (vec!["data: [DONE]\n\ndata: {}\n"], true),
+            (vec!["data: {}\n\ndata: [DONE]\n"], false),
         ] {
             let stream = stream::iter(
                 frames
