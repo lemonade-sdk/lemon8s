@@ -163,11 +163,23 @@ tests:
           path: metadata.name
           value: lemonade-stop
 
-  - it: on a first install, stops nothing and starts every host
+  - it: on a first install, starts every host, and keeps a stop for a rollback to it
     template: scale.yaml
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-upgrade,pre-rollback
+        documentSelector:
+          path: metadata.name
+          value: lemonade-stop
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'for target in lemonade-host-c:host-c lemonade-host-e:host-e; do'
+        documentSelector:
+          path: metadata.name
+          value: lemonade-stop
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d lemonade-host-e:host-e; do'
@@ -193,7 +205,7 @@ tests:
       objects:
         - apiVersion: apps/v1
           kind: Deployment
-          metadata: {name: lemonade-host-d, namespace: lemonade}
+          metadata: {name: lemonade-host-d, namespace: lemonade, generation: 2.0}
           spec:
             template:
               spec:
@@ -201,6 +213,7 @@ tests:
                   - name: build
                     image:
                       reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+          status: {observedGeneration: 2.0, readyReplicas: 1.0}
     asserts:
       - hasDocuments:
           count: 0
@@ -240,3 +253,34 @@ tests:
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: families=
+
+  - it: builds again when a host names its build but isn't ready on it, as after a failed first build
+    release:
+      upgrade: true
+    set:
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
+        - {node: host-c, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: lemonade-host-c, namespace: lemonade, generation: 1.0}
+          spec:
+            template:
+              spec:
+                volumes:
+                  - name: build
+                    image:
+                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816
+          status: {observedGeneration: 1.0, readyReplicas: 0.0}
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: build.yaml

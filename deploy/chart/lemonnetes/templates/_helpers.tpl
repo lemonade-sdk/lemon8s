@@ -739,7 +739,7 @@ done < /etc/lemonade/{{ $list }}
 {{- end }}
 
 {{- /* With hosts, each ROCm build the hosts lack, as JSON: per GPU family, built on the first host of
-that family, unless some host of it already runs that build, as Helm reads its Deployment. */}}
+that family, unless some host of it already runs that build, ready, as Helm reads its Deployment. */}}
 {{- define "l8s.rocmBuilds" -}}
 {{- $images := include "l8s.images" . | fromJson }}
 {{- $builds := dict }}
@@ -747,8 +747,11 @@ that family, unless some host of it already runs that build, as Helm reads its D
 {{- range include "l8s.lemonades" . | fromJsonArray }}
 {{- if eq .backend "rocm" }}
 {{- $ref := printf "%s/%s" $.Values.registry.address (get $images.builds .build).path }}
-{{- range dig "spec" "template" "spec" "volumes" (list) (lookup "apps/v1" "Deployment" $.Release.Namespace .name) }}
-{{- if and (eq .name "build") (eq (dig "image" "reference" "" .) $ref) }}
+{{- /* Running only once ready on its current template: a Deployment made before a failed build has the image's name, but not the image. */}}
+{{- $live := lookup "apps/v1" "Deployment" $.Release.Namespace .name }}
+{{- $ready := and (gt (int (dig "status" "readyReplicas" 0 $live)) 0) (ge (int (dig "status" "observedGeneration" 0 $live)) (int (dig "metadata" "generation" 1 $live))) }}
+{{- range dig "spec" "template" "spec" "volumes" (list) $live }}
+{{- if and $ready (eq .name "build") (eq (dig "image" "reference" "" .) $ref) }}
 {{- $_ := set $running $ref true }}
 {{- end }}
 {{- end }}
