@@ -117,7 +117,7 @@ spec:
       spec:
         display:
           name: "Serving's request mix"
-          description: "Through the gateway: the share of streamed requests in the last hour from agents, whose requests offer tools, and from chat. Lemonade's engines serve both at once, so Serving (shared) isn't split by them; one row reading None without streamed requests."
+          description: "Through the gateway: the share of streamed requests in the last hour from agents, whose requests offer tools, and from chat. Lemonade's engines serve both at once, so Serving (shared) isn't split by them; one row reading None without streamed requests. A row reading No data from the gateway means Prometheus has none of its metrics."
         plugin:
           kind: Table
           spec:
@@ -137,7 +137,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(sum by (kind) (increase(l8s_gateway_first_token_seconds_count[1h])) / scalar(sum(increase(l8s_gateway_first_token_seconds_count[1h]))) >= 0) or on () label_replace(vector(0), \"kind\", \"None: no streamed requests in the last hour\", \"\", \"\")"
+                  query: "(sum by (kind) (increase(l8s_gateway_first_token_seconds_count[1h])) / scalar(sum(increase(l8s_gateway_first_token_seconds_count[1h]))) >= 0) or on () (label_replace(vector(0), \"kind\", \"None: no streamed requests in the last hour\", \"\", \"\") and on () count(l8s_gateway_first_token_seconds_count)) or on () label_replace(vector(0), \"kind\", \"No data from the gateway\", \"\", \"\")"
     gpu-busy:
       kind: Panel
       spec:
@@ -247,7 +247,7 @@ spec:
       spec:
         display:
           name: Nodes ready
-          description: "The cluster: nodes Ready, of all the cluster's nodes."
+          description: "The cluster: nodes Ready, of all the cluster's nodes; empty while kube-state-metrics is down."
         plugin:
           kind: StatChart
           spec:
@@ -274,7 +274,7 @@ spec:
       spec:
         display:
           name: Engines ready
-          description: "Control: engines control finds ready, of all the ModelDeployments; 0 of 0 before any is declared."
+          description: "Control: engines control finds ready, of all the ModelDeployments; empty when kube-state-metrics reports no ModelDeployment, as before one is declared or while it's down."
         plugin:
           kind: StatChart
           spec:
@@ -287,14 +287,14 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "sum(l8s_modeldeployment_condition{type=\"Ready\"}) or vector(0)"
+                  query: "sum(l8s_modeldeployment_condition{type=\"Ready\"})"
                   seriesNameFormat: ready
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "count(l8s_modeldeployment_condition{type=\"Ready\"}) or vector(0)"
+                  query: "count(l8s_modeldeployment_condition{type=\"Ready\"})"
                   seriesNameFormat: engines
     people:
       kind: Panel
@@ -332,7 +332,7 @@ spec:
       spec:
         display:
           name: Nodes not ready
-          description: "The cluster: each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned."
+          description: "The cluster: each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -352,13 +352,13 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (node, status) (kube_node_status_condition{condition=\"Ready\", status!=\"true\"} == 1) or label_replace(max by (node) (kube_node_spec_unschedulable == 1), \"status\", \"cordoned\", \"\", \"\")) or on () label_replace(vector(1), \"node\", \"None: all Ready\", \"\", \"\")"
+                  query: "(max by (node, status) (kube_node_status_condition{condition=\"Ready\", status!=\"true\"} == 1) or label_replace(max by (node) (kube_node_spec_unschedulable == 1), \"status\", \"cordoned\", \"\", \"\")) or on () (label_replace(vector(1), \"node\", \"None: all Ready\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"node\", \"No data from kube-state-metrics\", \"\", \"\")"
     engines-not-ready:
       kind: Panel
       spec:
         display:
           name: Engines not ready
-          description: "Control: each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready."
+          description: "Control: each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -380,13 +380,13 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (modeldeployment, node, reason) (l8s_modeldeployment_condition{type=\"Ready\"} == 0)) or on () label_replace(vector(1), \"modeldeployment\", \"None: all ready\", \"\", \"\")"
+                  query: "(max by (modeldeployment, node, reason) (l8s_modeldeployment_condition{type=\"Ready\"} == 0)) or on () (label_replace(vector(1), \"modeldeployment\", \"None: all ready\", \"\", \"\") and on () count(l8s_modeldeployment_condition{type=\"Ready\"})) or on () (label_replace(vector(1), \"modeldeployment\", \"None reported: no ModelDeployment, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"modeldeployment\", \"No data from kube-state-metrics\", \"\", \"\")"
     pods-not-ready:
       kind: Panel
       spec:
         display:
           name: Pods not ready
-          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, such as CrashLoopBackOff; one row reading None when all are Ready."
+          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, such as CrashLoopBackOff; one row reading None when all are Ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -410,13 +410,13 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\")"
+                  query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () (label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\") and on () count(kube_pod_status_phase)) or on () label_replace(vector(1), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     restarts:
       kind: Panel
       spec:
         display:
           name: Restarts
-          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers restarted in the last hour, and how many times; one row reading None when none did."
+          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers restarted in the last hour, and how many times; one row reading None when none did. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -436,7 +436,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\")"
+                  query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () (label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\") and on () count(kube_pod_container_status_restarts_total)) or on () label_replace(vector(0), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     download:
       kind: Panel
       spec:
@@ -493,7 +493,7 @@ spec:
       spec:
         display:
           name: Models declared
-          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images: InRegistry or NotInRegistry. One row reading None before any is declared."
+          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images: InRegistry or NotInRegistry. One row reading None before any is declared. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -515,7 +515,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)) or on () label_replace(vector(1), \"model\", \"None declared\", \"\", \"\")"
+                  query: "(max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)) or on () (label_replace(vector(1), \"model\", \"None reported: no Model, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"model\", \"No data from kube-state-metrics\", \"\", \"\")"
     tokens:
       kind: Panel
       spec:

@@ -47,6 +47,5 @@ metadata:
   labels:
     {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
-  groups:
-    {{- concat (.Files.Get "files/alerts.yaml" | fromYaml).groups (.Files.Get "files/scopes.yaml" | fromYaml).groups | toYaml | nindent 4 }}
+  {{- .Files.Get "files/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
 {{- end }}
