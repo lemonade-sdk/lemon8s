@@ -41,11 +41,16 @@ huggingface.co:53 hf.co:53 api.anthropic.com:53 {
     forward . /etc/resolv.conf
 }
 .:53 {
+    health
+    ready
+    reload
     template ANY ANY {
         rcode NXDOMAIN
     }
 }
 ```
+
+`health` and `ready` answer the chart's liveness and readiness probes (the upstream chart's default Corefile has both), and `reload` picks up a changed ConfigMap without a restart.
 
 The most specific zone wins, so plugin order can't cause surprises. A zone covers its subdomains, which matches Hugging Face's advice to allow the `hf.co` and `huggingface.co` suffixes. Allowing a zone is safe as long as an attacker doesn't run its authoritative servers.
 
