@@ -4,6 +4,10 @@ download's pod can hold its devices, and start it again after. */}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
 {{- with $root }}
+{{- $selector := list }}
+{{- range $key, $value := include "l8s.selectorLabels" . | fromYaml }}
+{{- $selector = append $selector (printf "%s=%s" $key $value) }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -51,8 +55,12 @@ spec:
               }
               call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
               {{- if eq $replicas 0 }}
+              {{- /* Until no pod is left, terminating ones included, which the status counts only with the DeploymentReplicaSetTerminatingReplicas feature gate. */}}
               until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
-                exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas} && !$s->{terminatingReplicas})'; do
+                exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
+                call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }}" \
+                  "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
+                perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
                 sleep 1
               done
               echo "l8s: Lemonade stopped for the download"
@@ -92,11 +100,14 @@ rules:
     resources: [deployments/scale]
     resourceNames: [{{ .Release.Name }}]
     verbs: [patch]
-  # Its status shows when Lemonade's pod is gone.
+  # Its status shows when it has scaled Lemonade down, and the pods when the last one is gone.
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [{{ .Release.Name }}]
     verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -13,8 +13,11 @@ metadata:
   labels:
     {{- include "l8s.labels" . | nindent 4 }}
 spec:
-  {{- /* Helm leaves the count to the Jobs that stop and start Lemonade around a download; a first install starts it after its download. */}}
-  {{- if and .Release.IsInstall .Values.models }}
+  {{- /* With models, Helm leaves the count to the Jobs that stop and start Lemonade around a download, and a first install
+  starts it after its download. Without models, no Job starts it again, even after a failed download, so Helm does. */}}
+  {{- if not .Values.models }}
+  replicas: 1
+  {{- else if .Release.IsInstall }}
   replicas: 0
   {{- end }}
   strategy:
@@ -56,7 +59,7 @@ spec:
               until [ "$(cat /var/lib/lemonade/l8s-download 2>/dev/null)" = {{ .Release.Revision }} ]; do sleep 2; done
               {{- include "l8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
-              curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
+              curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
               {{- include "l8s.checkPins" . | nindent 14 }}
           env:
@@ -67,11 +70,7 @@ spec:
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            - name: data
-              mountPath: /var/lib/lemonade
-            - name: defaults
-              mountPath: /etc/lemonade
-              readOnly: true
+            {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
       {{- end }}
       containers:
         - name: lemonade
@@ -82,7 +81,7 @@ spec:
             - |
               set -eu
               {{- include "l8s.offline" . | nindent 14 }}
-              exec lemond --host 0.0.0.0
+              exec lemond --host 0.0.0.0 --no-broadcast
           env:
             {{- include "l8s.env" . | nindent 12 }}
             - name: LEMONADE_ADMIN_API_KEY
@@ -124,7 +123,7 @@ spec:
             {{- end }}
           {{- end }}
           volumeMounts:
-            {{- include "l8s.volumeMounts" . | nindent 12 }}
+            {{- include "l8s.servingVolumeMounts" . | nindent 12 }}
       volumes:
         - name: data
           persistentVolumeClaim:

@@ -145,6 +145,16 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
     full(refusal.status, "application/json", body.to_string())
 }
 
+/// The answer to kubelet's liveness probe, on the health port: `/livez` and nothing else, with no
+/// key, body, or control.
+pub fn live<B>(request: &Request<B>) -> Response<Body> {
+    if request.method() == Method::GET && request.uri().path() == "/livez" {
+        full(StatusCode::OK, "text/plain", "ok")
+    } else {
+        full(StatusCode::NOT_FOUND, "text/plain", "not found")
+    }
+}
+
 fn labeled(mut response: Response<Body>, label: &policy::Label) -> Response<Body> {
     if let Ok(value) = HeaderValue::from_str(&label::header_value(label)) {
         response.headers_mut().insert(label::HEADER, value);
@@ -191,7 +201,6 @@ impl Gateway {
     {
         let anthropic = request.uri().path() == "/v1/messages";
         let route = match (request.method(), request.uri().path()) {
-            (&Method::GET, "/livez") => return Ok(full(StatusCode::OK, "text/plain", "ok")),
             (&Method::GET, "/readyz") => {
                 return Ok(match self.control.current() {
                     Ok(()) => full(StatusCode::OK, "text/plain", "ok"),
@@ -1242,7 +1251,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn liveness_needs_no_key_and_no_control_while_readiness_needs_control_current() {
+    async fn liveness_is_the_health_ports_alone_while_readiness_needs_control_current() {
         let client =
             kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
                 .unwrap();
@@ -1271,7 +1280,7 @@ mod tests {
                 IDLE,
                 PARALLEL,
             ));
-            for (path, status) in [("/livez", StatusCode::OK), ("/readyz", ready)] {
+            for (path, status) in [("/readyz", ready), ("/livez", StatusCode::NOT_FOUND)] {
                 let response = gateway
                     .clone()
                     .handle(Request::get(path).body(Empty::<Bytes>::new()).unwrap())
@@ -1280,11 +1289,15 @@ mod tests {
                 assert_eq!(response.status(), status, "{path}");
                 assert!(response.headers().get(label::HEADER).is_none(), "{path}");
             }
-            let posted = gateway
-                .handle(Request::post("/livez").body(Empty::<Bytes>::new()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(posted.status(), StatusCode::NOT_FOUND);
+        }
+        for (request, status) in [
+            (Request::get("/livez"), StatusCode::OK),
+            (Request::post("/livez"), StatusCode::NOT_FOUND),
+            (Request::get("/readyz"), StatusCode::NOT_FOUND),
+            (Request::get("/v1/models"), StatusCode::NOT_FOUND),
+        ] {
+            let request = request.body(Empty::<Bytes>::new()).unwrap();
+            assert_eq!(live(&request).status(), status, "{request:?}");
         }
     }
 
