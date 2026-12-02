@@ -57,7 +57,8 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-  # The nodes' container runtimes pull, the download Job pushes, and zot reaches nothing.
+  # The nodes' container runtimes pull, the download and ROCm build Jobs push, the registry-status
+  # Job reads, and zot reaches nothing.
   ingress:
     - from:
         {{- range .Values.registry.clients }}

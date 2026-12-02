@@ -68,7 +68,7 @@ registry:
   # With hosts, the registry's address, host:port, as every node's registries.yaml names it.
   address: ""
   # With zot, the addresses nodes pull from, such as the hosts' subnet: zot's NetworkPolicy
-  # admits them and the download Job, and nothing else.
+  # admits them, the download and ROCm build Jobs, and the registry-status Job, and nothing else.
   clients: []
   # A Secret of your own with the push password, password, and its bcrypt line for zot,
   # htpasswd, as `htpasswd -nbB l8s-push <password>` prints it, in place of the ones the chart
@@ -76,11 +76,12 @@ registry:
   # make anew at every render. Name it in zot.externalSecrets too, in place of
   # l8s-registry-htpasswd.
   existingSecret: ""
-  # ORAS, with which the download Job pushes each image it packs.
+  # ORAS, with which the download and ROCm build Jobs push each image they pack.
   orasImage: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
 
 # zot, the registry hosts pull images from, from its own chart: anyone it admits may pull, and
-# only the download Job may push, with a password the chart makes. Its certificate, for
+# only the download and ROCm build Jobs may push, with a password the chart makes, or the one in
+# registry.existingSecret. Its certificate, for
 # registry.address and l8s-registry.<namespace>.svc, comes from the Secret l8s-registry-tls,
 # with tls.crt, tls.key, and ca.crt, which the playbook's "Several hosts" shows how to make. Set
 # nodeSelector to keep it on the server.
