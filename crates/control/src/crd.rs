@@ -98,8 +98,8 @@ pub struct ModelDeploymentSpec {
     pub trusted_for: Vec<String>,
     /// The Service in front of the engine pod, in this namespace: the engine is ready when its
     /// `EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,
-    /// since the gateway reaches the engine through the Service. Without one, control has no
-    /// readiness signal and never places work on the engine.
+    /// and the gateway connects to one of them, at its port named `http` or the slice's only
+    /// port. Without one, control has no readiness signal and never places work on the engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_service: Option<ServiceRef>,
 }

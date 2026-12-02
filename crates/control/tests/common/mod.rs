@@ -12,7 +12,7 @@ use control::{
     Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
 };
 use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
-use k8s_openapi::api::discovery::v1::{Endpoint, EndpointConditions, EndpointSlice};
+use k8s_openapi::api::discovery::v1::{Endpoint, EndpointConditions, EndpointPort, EndpointSlice};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::reflector::{self, store::Writer};
@@ -158,7 +158,11 @@ pub fn endpoint_slice(service: &str, node: &str, ready: bool) -> EndpointSlice {
             node_name: Some(node.to_owned()),
             ..Endpoint::default()
         }]),
-        ports: None,
+        ports: Some(vec![EndpointPort {
+            name: Some("http".to_owned()),
+            port: Some(13305),
+            ..EndpointPort::default()
+        }]),
     }
 }
 
