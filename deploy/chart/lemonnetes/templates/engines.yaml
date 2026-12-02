@@ -2,7 +2,7 @@
 {{- if $engines }}
 {{- $node := include "l8s.node" . }}
 {{- if not $node }}
-{{- fail "engines need node: set it to the Node Lemonade runs on, from kubectl get nodes; with the gateway, the chart picks the only one when the cluster has one" }}
+{{- fail "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template; kubectl get nodes lists them" }}
 {{- end }}
 {{- $served := dict }}
 {{- range $engines }}

@@ -596,13 +596,13 @@ tests:
       - failedTemplate:
           errorPattern: "model Qwen3-0.6B sets llama-server's slots; set engineParallel instead"
 
-  - it: refuses engines without the Node they run on
+  - it: refuses engines without the Node they run on, where Helm can't read the cluster's Nodes
     template: engines.yaml
     set:
       node: ""
     asserts:
       - failedTemplate:
-          errorPattern: "engines need node"
+          errorPattern: "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template"
 
   - it: refuses an engine of a model that models doesn't list
     template: download.yaml

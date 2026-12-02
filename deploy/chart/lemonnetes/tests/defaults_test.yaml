@@ -54,14 +54,6 @@ tests:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
 
-  - it: needs node when the cluster has more than one, or Helm can't read them
-    template: engines.yaml
-    set:
-      node: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "engines need node"
-
   - it: names the node's InternalIP in the chart's certificate when no address is set
     template: tls.yaml
     set:
