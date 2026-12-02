@@ -5,7 +5,7 @@ ollama:
 pipelines:
   enabled: false
 websocket:
-  manager: local
+  manager: ""
   redis:
     enabled: false
 openaiBaseApiUrl: https://lemonade.lemonade.svc:13308/v1
@@ -55,10 +55,8 @@ extraResources:
       name: open-webui
     spec:
       podSelector: {}
+      # No ingress: the first account made administers Open WebUI. A port-forward doesn't pass through NetworkPolicy.
       policyTypes: [Ingress, Egress]
-      ingress:
-        - ports:
-            - port: 8080
       egress:
         - to:
             - namespaceSelector:
