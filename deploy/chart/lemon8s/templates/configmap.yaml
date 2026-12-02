@@ -68,10 +68,10 @@ data:
   {{- $argsOption := get (dict "llamacpp" "llamacpp_args" "llamacpp-hrx" "hrx_args") $model.recipe }}
   {{- if $argsOption }}
   {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
-  {{- if regexMatch "(^|\\s)(--parallel|-np)(\\s|=|$)" $args }}
+  {{- if regexMatch "(^|\\s)[\"']?(--parallel|-np)[\"']?(\\s|=|$)" $args }}
   {{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
   {{- end }}
-  {{- if regexMatch "(^|\\s)(--cache-ram|-cram)(\\s|=|$)" $args }}
+  {{- if regexMatch "(^|\\s)[\"']?(--cache-ram|-cram|--cache-idle-slots)[\"']?(\\s|=|$)" $args }}
   {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which engines run without (llama.cpp issue 27148)" $model.name) }}
   {{- end }}
   {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
@@ -79,7 +79,7 @@ data:
   {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
   {{- $cache := "--cache-ram 0 --no-cache-idle-slots" }}
   {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) }}
-  {{- $_ := set $options $argsOption (join " " (compact (list $cache $args $slots))) }}
+  {{- $_ := set $options $argsOption (join " " (compact (list $args $cache $slots))) }}
   {{- end }}
   {{- $definition := dict "model_name" (printf "user.%s" (include "lemon8s.deploymentObject" (list $ $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
   {{- with $model.source }}

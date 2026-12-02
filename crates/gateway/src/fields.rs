@@ -166,6 +166,39 @@ impl<'de> Deserialize<'de> for InputItems {
     }
 }
 
+/// What a Messages API message says about itself.
+#[derive(Deserialize)]
+struct Message {
+    role: Option<String>,
+}
+
+/// Whether any Messages API message has the system role; messages are read one at a time and
+/// dropped, and an entry that isn't a message is left for Lemonade to drop.
+struct SystemRole(bool);
+
+impl<'de> Deserialize<'de> for SystemRole {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Messages;
+        impl<'de> Visitor<'de> for Messages {
+            type Value = SystemRole;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a list of messages")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+                let mut system = false;
+                while let Some(item) = items.next_element::<&'de RawValue>()? {
+                    system |= serde_json::from_str::<Message>(item.get())
+                        .is_ok_and(|message| message.role.as_deref() == Some("system"));
+                }
+                Ok(SystemRole(system))
+            }
+        }
+        deserializer.deserialize_seq(Messages)
+    }
+}
+
 /// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     let fields = top_level(body)?;
@@ -211,6 +244,17 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 }
             }
         }
+    }
+    // Lemonade drops such a message; refused in these words, Claude Code sends it again without.
+    let system = raw("messages")
+        .filter(|v| route == Route::Messages && v.starts_with('['))
+        .and_then(|messages| serde_json::from_str::<SystemRole>(messages).ok());
+    if let Some(SystemRole(true)) = system {
+        return Err(Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "system_role",
+            r#"Unexpected role "system": each input message role must be "user" or "assistant"; put system text in the top-level system field"#,
+        ));
     }
     Ok(Checked {
         route,
@@ -348,6 +392,31 @@ mod tests {
         let mut expected = body.clone();
         expected["model"] = json!("user.engine");
         assert_eq!(sent(Route::Messages, &body), expected);
+    }
+
+    #[test]
+    fn a_message_with_the_system_role_is_refused_in_the_words_claude_code_retries_on() {
+        let body = r#"{"model": "m", "messages": [
+            "not a message",
+            {"role": "user", "content": "hi"},
+            {"role": "system", "content": "Be brief."}
+        ]}"#;
+        let refusal = check(Route::Messages, body.as_bytes()).err().unwrap();
+        assert_eq!(refusal.code, "system_role");
+        assert!(
+            refusal.message.contains("Unexpected role"),
+            "{}",
+            refusal.message
+        );
+        assert!(
+            refusal.message.contains("input message role"),
+            "{}",
+            refusal.message
+        );
+        let chat = r#"{"model": "m", "messages": [{"role": "system", "content": "Be brief."}]}"#;
+        assert_eq!(refused(Route::ChatCompletions, chat), "");
+        let top = r#"{"model": "m", "system": "Be brief.", "messages": ["hi", 1]}"#;
+        assert_eq!(refused(Route::Messages, top), "");
     }
 
     #[test]

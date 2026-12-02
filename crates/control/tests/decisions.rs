@@ -532,6 +532,23 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
 }
 
 #[tokio::test]
+async fn an_endpoint_whose_readiness_is_unset_counts_as_ready() {
+    let mut world = World::new();
+    let mut unset = endpoint_slice(DEPLOYMENT, OTHER_NODE, true);
+    unset.metadata.name = Some(format!("{DEPLOYMENT}-fghij"));
+    for endpoint in unset.endpoints.iter_mut().flatten() {
+        endpoint.conditions = None;
+    }
+    put(&mut world.endpoint_slices, unset);
+
+    let opened = world
+        .control
+        .open_request(&key_hash("key-a"), None)
+        .unwrap();
+    assert_eq!(opened.unready, [DEPLOYMENT]);
+}
+
+#[tokio::test]
 async fn dispatch_returns_the_engine_service_it_authorized_not_the_one_seen_at_opening() {
     let mut world = World::new();
     let opened = world

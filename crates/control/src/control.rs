@@ -399,7 +399,8 @@ impl Control {
         let ready_on: Vec<Option<&str>> = slices
             .iter()
             .flat_map(|s| s.endpoints.iter().flatten())
-            .filter(|e| e.conditions.as_ref().and_then(|c| c.ready) == Some(true))
+            // Unset means ready, as kube-proxy reads it.
+            .filter(|e| e.conditions.as_ref().and_then(|c| c.ready) != Some(false))
             .map(|e| e.node_name.as_deref())
             .collect();
         // The gateway reaches the Service, which balances over every ready endpoint.
@@ -479,9 +480,7 @@ impl Control {
             Err(Unready::NoEndpointSlices { service }) => (
                 false,
                 "NoEndpointSlices",
-                format!(
-                    "no EndpointSlice of Service {service} is labeled app.kubernetes.io/name=engine"
-                ),
+                format!("Service {service} has no EndpointSlice"),
             ),
             Err(Unready::EndpointNotReady { service }) => (
                 false,
