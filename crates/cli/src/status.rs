@@ -260,7 +260,17 @@ impl Shell {
     pub fn set(self, name: &str, value: &str) -> String {
         match self {
             Shell::Sh => format!("export {name}='{}'\n", value.replace('\'', r"'\''")),
-            Shell::Powershell => format!("$env:{name} = '{}'\n", value.replace('\'', "''")),
+            Shell::Powershell => {
+                // PowerShell also ends a single-quoted string at U+2018 to U+201B.
+                let quoted: String = value
+                    .chars()
+                    .flat_map(|c| {
+                        let twice = c == '\'' || ('\u{2018}'..='\u{201B}').contains(&c);
+                        std::iter::repeat_n(c, if twice { 2 } else { 1 })
+                    })
+                    .collect();
+                format!("$env:{name} = '{quoted}'\n")
+            }
         }
     }
 }
@@ -286,8 +296,9 @@ pub fn gateway_url(service: &Service, os: Os) -> String {
     format!("https://{address}:{port}/v1")
 }
 
-/// The certificate apps trust, saved in l8s's directory: the gateway's `ca.crt`.
-async fn save_ca(client: Client, settings: &Settings) -> Result<PathBuf, String> {
+/// The certificate apps trust, the gateway's `ca.crt`, saved in l8s's directory unless
+/// `dry_run`.
+async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<PathBuf, String> {
     let namespace = &settings.namespace;
     let gateway = format!("{}-gateway", settings.release);
     let deployment = Api::<Deployment>::namespaced(client.clone(), namespace)
@@ -316,6 +327,10 @@ async fn save_ca(client: Client, settings: &Settings) -> Result<PathBuf, String>
         .dirs
         .config
         .join(format!("ca-{namespace}-{}.pem", settings.release));
+    if dry_run {
+        eprintln!("l8s: would save the certificate in {}", path.display());
+        return Ok(path);
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -328,6 +343,7 @@ pub async fn env(
     settings: &Settings,
     shell: Shell,
     key_file: Option<PathBuf>,
+    dry_run: bool,
 ) -> Result<String, String> {
     let url = if let Some(url) = &settings.gateway_url {
         url.clone()
@@ -341,7 +357,7 @@ pub async fn env(
     };
     let ca = match &settings.ca {
         Some(ca) => ca.clone(),
-        None => save_ca(settings.client(false).await?, settings).await?,
+        None => save_ca(settings.client(false).await?, settings, dry_run).await?,
     };
     let key = match key_file {
         Some(path) => Some(
@@ -500,6 +516,10 @@ mod tests {
     fn each_shell_gets_its_own_quoting() {
         assert_eq!(Shell::Sh.set("A", "it's"), "export A='it'\\''s'\n");
         assert_eq!(Shell::Powershell.set("A", "it's"), "$env:A = 'it''s'\n");
+        assert_eq!(
+            Shell::Powershell.set("A", "it\u{2019}s; rm"),
+            "$env:A = 'it\u{2019}\u{2019}s; rm'\n"
+        );
     }
 
     #[test]

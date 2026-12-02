@@ -60,19 +60,23 @@ pub struct Options {
     pub no_k3s: bool,
     pub gateway_image: Option<String>,
     pub image_archive: Option<PathBuf>,
+    /// The groups that may open the GPU's device files on the cluster's node.
+    pub device_groups: Vec<u32>,
 }
 
 impl Host {
     /// This host, checked for what the install needs.
     pub fn this(options: &Options) -> Result<Self, String> {
         let os = Os::this();
-        let login = std::env::var(if os == Os::Windows {
+        let variable = if os == Os::Windows {
             "USERNAME"
         } else {
             "USER"
-        })
-        .map_err(|_| "can't tell who you are: set USER".to_owned())?;
-        let gpu = os == Os::Linux && !options.cpu;
+        };
+        let login = std::env::var(variable)
+            .map_err(|_| format!("can't tell who you are: set {variable}"))?;
+        let local_gpu =
+            os == Os::Linux && !options.cpu && !options.no_k3s && options.device_groups.is_empty();
         if os == Os::Linux && !options.no_k3s {
             let scope =
                 fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
@@ -80,7 +84,7 @@ impl Host {
                 return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
             }
         }
-        let render_gid = if gpu { Some(render_gid()?) } else { None };
+        let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         Ok(Self {
             os,
             login,
@@ -128,10 +132,16 @@ pub fn plan(
     if options.image_archive.is_some() && !k3s {
         return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as the playbook shows".to_owned());
     }
-    let cpu = options.cpu || host.os != Os::Linux;
+    let cpu = options.cpu || rancher_desktop;
     let mut steps = Vec::new();
+    let kubeconfig = settings
+        .kubeconfig
+        .as_ref()
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(|e| format!("the kubeconfig's path: {e}"))?;
     let mut file = File {
-        kubeconfig: settings.kubeconfig.clone(),
+        kubeconfig,
         context: settings.context.clone(),
         namespace: Some(settings.namespace.clone()),
         release: Some(settings.release.clone()),
@@ -181,22 +191,28 @@ pub fn plan(
         &installed,
         chart,
         options,
-        host.render_gid.filter(|_| !cpu),
+        (!cpu).then(|| {
+            if options.device_groups.is_empty() {
+                host.render_gid.filter(|_| k3s).into_iter().collect()
+            } else {
+                options.device_groups.clone()
+            }
+        }),
     ));
     Ok((Plan(steps), installed))
 }
 
-/// The device plugin with `render_gid`, else Lemonade on the CPU, and the chart, on the cluster
-/// `installed` reaches.
+/// With `device_groups`, the device plugin and Lemonade on the GPU, else on the CPU, and the
+/// chart, on the cluster `installed` reaches; empty groups keep the release's own.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
-    render_gid: Option<u32>,
+    device_groups: Option<Vec<u32>>,
 ) -> Vec<Step> {
     let mut steps = Vec::new();
     steps.push(Step::Kube(Kube::WaitNode));
-    if render_gid.is_some() {
+    if device_groups.is_some() {
         steps.push(Step::Helm(helm(
             installed,
             [
@@ -238,9 +254,11 @@ fn chart_steps(
     if let Some(image) = &options.gateway_image {
         set("gateway.image", json!(image));
     }
-    if let Some(gid) = render_gid {
+    if let Some(groups) = device_groups {
         set("devices", json!({"amd.com/gpu": 1}));
-        set("deviceGroups", json!([gid]));
+        if !groups.is_empty() {
+            set("deviceGroups", json!(groups));
+        }
         set("backend", json!("auto"));
     } else {
         set("devices", serde_json::Value::Null);
@@ -457,6 +475,24 @@ mod tests {
             Some(Path::new("/home/ana/.config/l8s").join("kubeconfig"))
         );
         assert_eq!(installed.context, None);
+    }
+
+    #[test]
+    fn a_remote_cluster_gets_the_groups_given_and_the_kubeconfig_s_full_path() {
+        let options = Options {
+            no_k3s: true,
+            device_groups: vec![44],
+            ..Options::default()
+        };
+        let relative = Flags {
+            kubeconfig: Some(PathBuf::from("kind.yaml")),
+            ..local_chart()
+        };
+        let (plan, installed) = plan(&linux(), &options, &linux_settings(relative)).unwrap();
+        assert!(plan.to_string().contains("--set-json 'deviceGroups=[44]'"));
+        assert!(!plan.to_string().contains("992"));
+        let recorded = installed.file.kubeconfig.unwrap();
+        assert!(recorded.is_absolute() && recorded.ends_with("kind.yaml"));
     }
 
     #[test]

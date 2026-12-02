@@ -98,6 +98,10 @@ enum Command {
         /// save.
         #[arg(long)]
         image_archive: Option<PathBuf>,
+        /// A group that may open the GPU's device files on the node; give it again for more
+        /// [default: this host's render group, when l8s installs K3s here].
+        #[arg(long = "device-group", value_name = "GID")]
+        device_groups: Vec<u32>,
     },
     /// Show the hosts, Lemonade, the gateway, the download, and each engine, and why any isn't
     /// ready; exits 1 unless all are.
@@ -264,6 +268,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             no_k3s,
             gateway_image,
             image_archive,
+            device_groups,
             ..
         } => {
             let options = Options {
@@ -272,6 +277,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 no_k3s,
                 gateway_image,
                 image_archive,
+                device_groups,
             };
             let (plan, installed) = install::plan(&Host::this(&options)?, &options, &settings)?;
             if dry_run {
@@ -297,7 +303,10 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             shell, key_file, ..
         } => {
             let shell = shell.unwrap_or(Shell::default_for(Os::this()));
-            print!("{}", status::env(&settings, shell, key_file).await?);
+            print!(
+                "{}",
+                status::env(&settings, shell, key_file, dry_run).await?
+            );
         }
         Command::Forward { port } => {
             status::forward(settings.client(false).await?, &settings, port).await?;

@@ -156,7 +156,13 @@ pub async fn create_key(
         .create(&params, &session)
         .await
         .map_err(|e| refusal(&e, "issuing the key"))?;
-    eprintln!("Issued a key to {user}, expiring at {expires_at}. It's shown only once:");
+    if dry_run {
+        eprintln!(
+            "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
+        );
+    } else {
+        eprintln!("Issued a key to {user}, expiring at {expires_at}. It's shown only once:");
+    }
     Ok(key)
 }
 
