@@ -193,7 +193,7 @@ Control defines four custom resources:
 
 - a **User**: a person and the tags they're cleared for;
 - a **Session**: one key, stored as its SHA-256, with its person, its label, and its expiry;
-- a **Model**: Lemonade's definition of a model, with each file's pin;
+- a **Model**: Lemonade's definition of a model, with each file's pin, and with several hosts, an `Available` condition that says whether the registry holds every image of it;
 - a **ModelDeployment**: an engine, a model served for one label.
 
 The API server refuses any change to a ModelDeployment, and to a Model's source, checkpoints, or approvals, so no engine's label changes while it holds a prompt cache: a new label is a new engine.

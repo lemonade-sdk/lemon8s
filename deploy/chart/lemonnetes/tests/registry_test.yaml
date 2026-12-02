@@ -2,6 +2,7 @@ suite: the registry
 templates:
   - registry.yaml
   - download.yaml
+  - status.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -83,6 +84,11 @@ tests:
                       app.kubernetes.io/name: l8s
                       app.kubernetes.io/instance: lemonade
                       app.kubernetes.io/component: download
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: l8s
+                      app.kubernetes.io/instance: lemonade
+                      app.kubernetes.io/component: registry-status
               ports:
                 - {port: 5000, protocol: TCP}
       - equal:
@@ -192,3 +198,78 @@ tests:
               secretName: l8s-registry-tls
               items:
                 - {key: ca.crt, path: ca.crt}
+
+  - it: records on each served Model whether the registry holds its images, after the download and builds
+    template: status.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "6"
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: token
+            mountPath: /var/run/secrets/l8s
+            readOnly: true
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'status\?fieldManager=l8s-registry-status&force=true'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'reason=InRegistry'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'reason=NotInRegistry'
+
+  - it: lets the status Job only read and patch the served Models' status
+    template: status.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [l8s.io]
+              resources: [models/status]
+              resourceNames: [lemonade-gemma-3-4b-eebda62e, lemonade-qwen3-0.6b-884e502f]
+              verbs: [get, patch]
+
+  - it: lets the status Job reach only DNS, zot, and the API server
+    template: status.yaml
+    documentSelector:
+      path: kind
+      value: NetworkPolicy
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[1].to
+          value:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: zot
+                  app.kubernetes.io/instance: lemonade
+      - equal:
+          path: spec.egress[2].to
+          value:
+            - ipBlock: {cidr: 192.0.2.1/32}
+
+  - it: lists each served Model's images for the status Job
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data["available.txt"]
+          value: |
+            lemonade-qwen3-0.6b-884e502f l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a
+            lemonade-gemma-3-4b-eebda62e l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597

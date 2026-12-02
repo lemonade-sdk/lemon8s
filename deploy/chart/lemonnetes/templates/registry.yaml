@@ -65,6 +65,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "l8s.downloadSelectorLabels" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.statusSelectorLabels" . | nindent 14 }}
       ports:
         - port: 5000
           protocol: TCP

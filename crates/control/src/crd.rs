@@ -120,10 +120,12 @@ pub struct ServiceRef {
     version = "v1alpha1",
     kind = "Model",
     namespaced,
+    status = "ResourceStatus",
     shortname = "l8smodel",
     printcolumn = r#"{"name":"Served as","type":"string","jsonPath":".spec.name"}"#,
     printcolumn = r#"{"name":"Recipe","type":"string","jsonPath":".spec.recipe"}"#,
     printcolumn = r#"{"name":"Approved","type":"string","jsonPath":".spec.approvedFor"}"#,
+    printcolumn = r#"{"name":"Available","type":"string","jsonPath":".status.conditions[?(@.type==\"Available\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
 #[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor")
@@ -238,8 +240,10 @@ impl JsonSchema for Files {
     }
 }
 
-/// What control made of a `ModelDeployment`, in the Kubernetes condition convention: `Accepted`
-/// (its `Model` exists, or why not) and `Ready` (the engine can take work).
+/// Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its
+/// `Model` exists, or why not) and `Ready` (the engine can take work). On a `Model`, with several
+/// hosts, the chart's `Available`: reason `InRegistry` when the registry holds every image of it,
+/// or `NotInRegistry`, naming those it lacks.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, schemars::JsonSchema)]
 pub struct ResourceStatus {
     /// Keyed by `type`, so control's server-side apply leaves other writers' conditions alone.

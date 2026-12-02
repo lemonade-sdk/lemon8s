@@ -969,6 +969,7 @@ mod tests {
                 )]),
                 approved_for: vec!["finance".to_owned()],
             },
+            status: None,
         };
         let deployment = ModelDeployment {
             metadata: meta("engine-finance"),

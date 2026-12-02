@@ -47,6 +47,21 @@ data:
   {{- end }}
   {{- end }}
   {{- $_ := set $files "images.txt" (join "" $list) }}
+  {{- $served := dict }}
+  {{- range include "l8s.engines" . | fromJsonArray }}
+  {{- $_ := set $served .model true }}
+  {{- end }}
+  {{- $available := list }}
+  {{- range include "l8s.models" . | fromJsonArray }}
+  {{- if hasKey $served .name }}
+  {{- $paths := list }}
+  {{- range .checkpoints }}
+  {{- $paths = append $paths (get $images.models (first (splitList ":" .checkpoint))).path }}
+  {{- end }}
+  {{- $available = append $available (printf "%s %s\n" (include "l8s.modelObject" (list $ .name)) ($paths | uniq | sortAlpha | join ",")) }}
+  {{- end }}
+  {{- end }}
+  {{- $_ := set $files "available.txt" (join "" $available) }}
   {{- end }}
   {{- omit $files "defaults.json" | toYaml | nindent 2 }}
 ---

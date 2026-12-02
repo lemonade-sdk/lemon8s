@@ -318,6 +318,28 @@ def test_the_registry_lets_anyone_it_admits_pull_and_only_the_job_push(gateway):
     assert "blocked" in reach.stdout, reach
 
 
+def available() -> dict[str, dict]:
+    """Each Model's Available condition, by the Model's name."""
+    return {
+        item["metadata"]["name"]: next(
+            c
+            for c in item.get("status", {}).get("conditions", [])
+            if c["type"] == "Available"
+        )
+        for item in json.loads(kubectl("get", "l8smodel", "-o", "json"))["items"]
+    }
+
+
+def test_each_model_says_the_registry_holds_every_image_of_it(gateway):
+    conditions = available()
+    assert conditions, "no Model has an Available condition"
+    for name, condition in conditions.items():
+        assert (condition["status"], condition["reason"]) == ("True", "InRegistry"), (
+            name,
+            condition,
+        )
+
+
 def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
     def digests() -> dict[str, str]:
         found = {}
@@ -339,6 +361,7 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
 
     packed = digests()
     assert len(packed) == 2, packed
+    before = available()
     # An empty registry, which the next upgrade's download Job fills again from its volume.
     kubectl("scale", "statefulset/l8s-registry", "--replicas=0")
     kubectl("wait", "--for=delete", "pod/l8s-registry-0", "--timeout=2m")
@@ -360,3 +383,5 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
         check=True,
     )
     assert digests() == packed
+    # Available stayed True throughout, so its transition time didn't move.
+    assert available() == before

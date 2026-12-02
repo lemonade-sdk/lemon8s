@@ -755,3 +755,9 @@ that family, unless some host of it already runs that build, as Helm reads its D
 {{- end }}
 {{- toJson $needed }}
 {{- end }}
+
+{{- define "l8s.statusSelectorLabels" -}}
+app.kubernetes.io/name: l8s
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: registry-status
+{{- end }}
