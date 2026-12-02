@@ -78,6 +78,10 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://rancherdeskt
 
 The port-forward ends when the gateway's pod restarts, so start it again then.
 
+## Run it on other distributions
+
+The chart supports Kubernetes 1.35 to 1.37, and should run on any distribution with a default storage class. To use a GPU, it needs the GPU vendor's device plugin, and to keep other pods out, a network plugin that enforces NetworkPolicy; with Cilium, set its `policyCIDRMatchMode` to `nodes`, so the gateway's NetworkPolicy can let it reach the API server. Every pull request tests it on the CPU, on Linux in K3s, kind, k0s, minikube, RKE2, and upstream Kubernetes set up by kubeadm with Cilium, and on Windows in Rancher Desktop. [Give each person a key](#give-each-person-a-key) says how each distribution loads the gateway's image and provides a LoadBalancer.
+
 ## Change a setting
 
 [values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists the settings. Change one with an upgrade, which keeps your other settings and takes the chart's new defaults; a port-forward follows one pod, so start it again after:
@@ -102,7 +106,7 @@ The volume's size and storage class are set at install, and an upgrade can't cha
 
 ## Declare models
 
-Lemonade runs with its `offline` setting on, and a NetworkPolicy lets its pod reach nothing, so it serves only the models you declare. List them in a values file, each llama.cpp model with the SHA-256 of every file it loads, or by a name from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins about a dozen, such as `models: [Qwen3-4B-Instruct-2507, Qwen3-Embedding-0.6B]`. A full entry under a catalog name takes the catalog's place. A download Job, the only pod that reaches the internet, takes turns with Lemonade, through Helm's hooks:
+Lemonade runs with its `offline` setting on, and a NetworkPolicy lets its pod reach nothing, so it serves only the models you declare. List them in a values file, each llama.cpp model with the SHA-256 of every file it loads, or by a name from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins about a dozen, such as `models: [Qwen3-4B-Instruct-2507, Llama-3.2-3B-Instruct]`. A full entry under a catalog name takes the catalog's place. A download Job, the only pod that reaches the internet, takes turns with Lemonade, through Helm's hooks:
 
 1. Before an upgrade or rollback, a Job stops Lemonade and waits for its pod to go. A first install creates Lemonade stopped instead.
 2. The download Job takes Lemonade's devices and volume, runs Lemonade itself to download the models the volume doesn't have yet, with the engine builds their recipes need, and checks that each llama.cpp model's files are exactly the ones pinned, and that each matches its pin.
@@ -243,6 +247,8 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
      kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
      date -d @"$(kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.metadata.annotations.l8s\.io/renew-after}')"
      ```
+
+     On macOS, `date -r` takes the time in place of `date -d @`.
 
    - **With cert-manager,** a CA of the install's own signs the certificate, and that CA may vouch only for the gateway's names and addresses. cert-manager renews the certificate, and the gateway reads its files again every 30 seconds, so apps notice only a new CA. This prints when the CA, which apps trust, expires:
 
