@@ -377,7 +377,7 @@ jobs:
           kubectl get pods,pvc,events -A || true
           kubectl -n lemonade describe pod,pvc || true
           kubectl -n lemonade logs deploy/lemonade --tail=200 || true
-          kubectl -n lemonade logs deploy/lemonade --tail=200 -c models || true
+          kubectl -n lemonade logs -l 'app.kubernetes.io/component in (download,scale)' --prefix --tail=200 || true
           kubectl -n lemonade logs deploy/lemonade-gateway --tail=200 || true
           kubectl -n coder logs deploy/coder --tail=200 || true
           kubectl -n agents describe pods || true
