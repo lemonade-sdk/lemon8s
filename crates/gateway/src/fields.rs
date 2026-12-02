@@ -106,6 +106,7 @@ struct Generated {
     kind: Option<String>,
     choices: Option<Vec<Choice>>,
     item: Option<Item>,
+    content_block: Option<Item>,
 }
 
 #[derive(Deserialize)]
@@ -409,7 +410,7 @@ pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
 /// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
 /// ping: a chat completion chunk with content, reasoning, or tool calls; a Responses API text,
 /// reasoning, or function call's arguments delta, or a function call added; or a Messages API
-/// content block delta.
+/// content block delta, or a tool use's block started, which names the tool.
 pub fn carries_output(event: &[u8]) -> bool {
     let Ok(event) = serde_json::from_slice::<Generated>(event) else {
         return false;
@@ -431,6 +432,7 @@ pub fn carries_output(event: &[u8]) -> bool {
                     .is_some_and(|calls| !calls.is_empty())
         });
     let item = event.item.and_then(|item| item.kind);
+    let block = event.content_block.and_then(|block| block.kind);
     chunk
         || match event.kind.as_deref() {
             Some(
@@ -440,6 +442,7 @@ pub fn carries_output(event: &[u8]) -> bool {
                 | "content_block_delta",
             ) => true,
             Some("response.output_item.added") => item.as_deref() == Some("function_call"),
+            Some("content_block_start") => block.as_deref() == Some("tool_use"),
             _ => false,
         }
 }
@@ -779,6 +782,10 @@ mod tests {
             ),
             (
                 r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+                true,
+            ),
+            (
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"ls","input":{}}}"#,
                 true,
             ),
             (
