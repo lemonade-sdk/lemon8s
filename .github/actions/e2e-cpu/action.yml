@@ -35,6 +35,7 @@ runs:
       env:
         FLAVOR: ${{ inputs.flavor }}
         LOAD_BALANCER: ${{ inputs.load-balancer }}
+        INSTALL_AS: ${{ inputs.install-as }}
       run: |
         # On Windows, the job has already loaded the image and the CLI that a Linux job built.
         if [ "$RUNNER_OS" != Windows ]; then
@@ -42,17 +43,17 @@ runs:
           docker build --target cli --output "type=local,dest=$RUNNER_TEMP/bin" crates
           bash .github/scripts/load-image.sh "$FLAVOR" l8s-gateway:ci
         fi
-        node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
-        address=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
         {
           echo "gateway: {enabled: true, image: l8s-gateway:ci}"
-          echo "node: $node"
           if [ "$LOAD_BALANCER" = true ]; then
             echo "service: {type: LoadBalancer}"
-            echo "tls: {ipAddresses: [$address]}"
           else
             echo "service: {type: ClusterIP}"
-            # Apps reach it through a port-forward; naming that keeps a namespace admin's install from reading the Node.
+          fi
+          # A namespace admin can't read Nodes, so the chart can't find the node and its address; everyone else
+          # tests those defaults. The tests reach a ClusterIP gateway at localhost, through a port-forward.
+          if [ "$INSTALL_AS" = namespace-admin ]; then
+            echo "node: $(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
             echo "tls: {dnsNames: [localhost]}"
           fi
         } > "$RUNNER_TEMP/gateway.yaml"
