@@ -176,6 +176,18 @@ kube-state-metrics:
                     labelsFromPath:
                       model: [spec, name]
                       recipe: [spec, recipe]
+              # With several hosts, whether the registry holds each Model's images; absent on one host.
+              - name: available
+                help: Each Model's Available condition, by its status and reason.
+                each:
+                  type: StateSet
+                  stateSet:
+                    path: [status, conditions, "[type=Available]"]
+                    valueFrom: [status]
+                    labelName: status
+                    list: ["True", "False"]
+                    labelsFromPath:
+                      reason: [reason]
           - groupVersionKind:
               group: l8s.io
               version: v1alpha1

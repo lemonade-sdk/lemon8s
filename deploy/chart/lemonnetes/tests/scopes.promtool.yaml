@@ -93,3 +93,22 @@ tests:
             value: 50000000
           - labels: l8s:scope_memory_bytes{node="node-a", scope="people"}
             value: 0
+  - name: the dashboard's Models table, with a registry state for one Model and none for another, as on one host
+    interval: 1m
+    input_series:
+      - series: l8s_model_info{namespace="lemonade", model_object="lemonade-a", model="Qwen3-0.6B", recipe="llamacpp"}
+        values: 1x5
+      - series: l8s_model_info{namespace="lemonade", model_object="lemonade-b", model="Qwen3-4B", recipe="llamacpp"}
+        values: 1x5
+      - series: l8s_model_available{namespace="lemonade", model_object="lemonade-a", status="True", reason="InRegistry"}
+        values: 1x5
+      - series: l8s_model_available{namespace="lemonade", model_object="lemonade-a", status="False", reason="InRegistry"}
+        values: 0x5
+    promql_expr_test:
+      - expr: max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)
+        eval_time: 4m
+        exp_samples:
+          - labels: '{model="Qwen3-0.6B", recipe="llamacpp", reason="InRegistry"}'
+            value: 1
+          - labels: '{model="Qwen3-4B", recipe="llamacpp"}'
+            value: 1

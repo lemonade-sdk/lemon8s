@@ -493,7 +493,7 @@ spec:
       spec:
         display:
           name: Models declared
-          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe; one row reading None before any is declared."
+          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images: InRegistry or NotInRegistry. One row reading None before any is declared."
         plugin:
           kind: Table
           spec:
@@ -503,6 +503,8 @@ spec:
                 header: Model
               - name: recipe
                 header: Recipe
+              - name: reason
+                header: Registry
               - name: timestamp
                 hide: true
               - name: value
@@ -513,7 +515,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (model, recipe) (l8s_model_info)) or on () label_replace(vector(1), \"model\", \"None declared\", \"\", \"\")"
+                  query: "(max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)) or on () label_replace(vector(1), \"model\", \"None declared\", \"\", \"\")"
     tokens:
       kind: Panel
       spec:
