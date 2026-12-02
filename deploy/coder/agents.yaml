@@ -40,6 +40,7 @@ spec:
       ports:
         - port: 8080
           protocol: TCP
+    # demo.sh puts its --namespace and --release here.
     - to:
         - namespaceSelector:
             matchLabels:
