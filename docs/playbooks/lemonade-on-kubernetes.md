@@ -131,12 +131,11 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
    | kind | `kind load docker-image <image>` |
    | minikube | `minikube image load <image>` |
 
-   On Windows, in Git Bash, Rancher Desktop's `nerdctl` builds the image where its Kubernetes finds it, and the CLI is built for Windows with [Rust](https://rustup.rs) and Visual Studio's C++ build tools:
+   On Windows, in Git Bash, Rancher Desktop's `nerdctl` builds both: the image, where its Kubernetes finds it, and the CLI for Windows, `lemon8s.exe`:
 
    ```bash
    nerdctl --namespace k8s.io build -t lemon8s-gateway:dev crates
-   (cd crates && AWS_LC_SYS_PREBUILT_NASM=1 cargo build --release --locked -p cli)
-   cp crates/target/release/lemon8s.exe .
+   nerdctl build --target cli-windows --output type=local,dest=. crates
    ```
 
 2. Declare the engines in a values file, each serving one of your [declared models](#declare-models) to one set of tags:
