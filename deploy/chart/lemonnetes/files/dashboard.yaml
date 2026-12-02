@@ -173,7 +173,7 @@ spec:
       spec:
         display:
           name: Time to first token
-          description: From a request's arrival to the first event of its streamed answer, at the median (p50) and the 95th percentile (p95), for agents, whose requests offer tools, and for chat.
+          description: From a request's arrival to the first generated output of its streamed answer, at the median (p50) and the 95th percentile (p95), for agents, whose requests offer tools, and for chat.
         plugin:
           kind: TimeSeriesChart
           spec:

@@ -98,7 +98,7 @@ impl Default for Metrics {
         );
         registry.register_with_unit(
             "first_token",
-            "Time from a request's arrival to the first event of its streamed answer, for agents (requests with tools) and chat",
+            "Time from a request's arrival to the first generated output of its streamed answer, for agents (requests with tools) and chat",
             Unit::Seconds,
             first_token.clone(),
         );
