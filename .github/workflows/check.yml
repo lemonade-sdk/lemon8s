@@ -91,6 +91,15 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
             l8s-workspace-tools helm unittest lemonnetes
 
+      - name: The agents workspace's Helm and typos are the versions CI runs
+        run: |
+          dockerfile=deploy/coder/claude-code/Dockerfile
+          helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-amd64\.tar\.gz.*|\1|p' "$dockerfile")
+          typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' "$dockerfile")
+          ci_typos=$(sed -n 's|.*crate-ci/typos@[0-9a-f]* # v||p' .github/workflows/check.yml)
+          echo "Helm: $helm in $dockerfile, $HELM_VERSION in CI; typos: $typos in $dockerfile, $ci_typos in CI"
+          [ -n "$helm" ] && [ "$helm" = "$HELM_VERSION" ] && [ -n "$typos" ] && [ "$typos" = "$ci_typos" ]
+
       - name: Workflows and scripts
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo \
