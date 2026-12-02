@@ -12,7 +12,7 @@ openaiBaseApiUrl: https://lemonade.lemonade.svc:13308/v1
 openaiApiKeyExistingSecret: l8s-key
 openaiApiKeyExistingSecretKey: key
 extraEnvVars:
-  - name: AIOHTTP_CLIENT_SESSION_SSL
+  - name: AIOHTTP_CLIENT_SSL_CERT_FILE
     value: /etc/l8s/ca.crt
   - name: OFFLINE_MODE
     value: "true"
