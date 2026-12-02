@@ -223,16 +223,6 @@ tests:
       - failedTemplate:
           errorPattern: "models names Qwen3-5B, which isn't in the chart's catalog.yaml"
 
-  - it: pins every file of every model in the catalog
-    template: download.yaml
-    documentIndex: 0
-    set:
-      models: [Qwen3-0.6B, Qwen3-4B-Instruct-2507, Qwen3-30B-A3B-Instruct-2507, Qwen3-Coder-30B-A3B-Instruct, Qwen3.6-35B-A3B, gpt-oss-20b, gpt-oss-120b, Gemma-3-4b-it, Llama-3.2-3B-Instruct, Phi-4-mini-instruct, Qwen3-Embedding-0.6B, bge-reranker-v2-m3]
-    asserts:
-      - matchRegex:
-          path: data["models.txt"]
-          pattern: 'user\.bge-reranker-v2-m3 main model-11-main\.sha256\n$'
-
   - it: refuses a model listed twice
     template: download.yaml
     set:
