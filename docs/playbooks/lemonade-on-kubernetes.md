@@ -301,7 +301,7 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 
 **The pod stays Pending.** `kubectl -n lemonade describe pod` shows why. `Insufficient amd.com/gpu` means no device plugin offers the GPU: check that it runs, with `kubectl -n kube-system get pods`, and that the node offers it, with `kubectl get node -o jsonpath='{.items[0].status.allocatable}'`.
 
-**The pod stays in `Init:Error` or `Init:CrashLoopBackOff`.** A declared model didn't import, or its files didn't download or differ from their pins. A model whose checkpoint, source, or recipe changed under the same name doesn't import. `kubectl -n lemonade logs deploy/lemonade -c models` shows which, and [Declare models](#declare-models) says what to do.
+**The pod stays in `Init:Error` or `Init:CrashLoopBackOff`.** A declared model didn't import, or its files didn't download or differ from their pins. A model whose checkpoint, source, or recipe changed under the same name doesn't import, and neither does one whose recipe needs a device the pod doesn't have, such as `flm` without an NPU. `kubectl -n lemonade logs deploy/lemonade -c models` shows which, with Lemonade's own reason, and [Declare models](#declare-models) says what to do.
 
 **`helm install` stops with "Set deviceGroups".** The pod needs the host groups that may open the GPU's device files. Pass `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
