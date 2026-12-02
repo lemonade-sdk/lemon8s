@@ -666,37 +666,37 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/gpu-busy"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/gpu-memory"
           - x: 0
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/cpu"
           - x: 12
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/memory"
           - x: 0
-            y: 16
+            "y": 16
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/temperature"
           - x: 12
-            y: 16
+            "y": 16
             width: 12
             height: 8
             content:
@@ -709,49 +709,49 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 6
             height: 5
             content:
               "$ref": "#/spec/panels/nodes-ready"
           - x: 6
-            y: 0
+            "y": 0
             width: 6
             height: 5
             content:
               "$ref": "#/spec/panels/engines-ready"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 5
             content:
               "$ref": "#/spec/panels/download"
           - x: 0
-            y: 5
+            "y": 5
             width: 12
             height: 6
             content:
               "$ref": "#/spec/panels/nodes-not-ready"
           - x: 12
-            y: 5
+            "y": 5
             width: 12
             height: 6
             content:
               "$ref": "#/spec/panels/engines-not-ready"
           - x: 0
-            y: 11
+            "y": 11
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/pods-not-ready"
           - x: 12
-            y: 11
+            "y": 11
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/restarts"
           - x: 0
-            y: 19
+            "y": 19
             width: 12
             height: 8
             content:
@@ -764,25 +764,25 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/tokens"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/engine-requests"
           - x: 0
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/first-token"
           - x: 12
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
@@ -795,37 +795,37 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/loaded-models"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/lemonade-memory"
           - x: 0
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/model-speed"
           - x: 12
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/model-first-token"
           - x: 0
-            y: 16
+            "y": 16
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/prompt-cache"
           - x: 12
-            y: 16
+            "y": 16
             width: 12
             height: 8
             content:
