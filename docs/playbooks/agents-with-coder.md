@@ -103,7 +103,7 @@ When the gateway's certificate changes, as the playbook's gateway step 3 says, c
 - **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo` and then `claude`. A question for one answer: `coder ssh demo -- 'claude -p "<question>"'`.
 - **The first time,** Claude Code asks for a text style, shows its security notes, and asks whether you trust the folder. In the home folder, the answer lasts only that session; in a project's folder, Claude Code keeps it.
 - **Code in and out:** workspaces can't reach the internet, so they can't clone from GitHub; [Work on a repository](#work-on-a-repository) brings a repository in and the agent's commits out. To let workspaces reach a Git server of your own, add its address to the egress of the NetworkPolicy in [agents.yaml](../../deploy/coder/agents.yaml).
-- **Tools:** the image carries Claude Code on a minimal Debian, with `git`, `curl`, `python3` with `pytest` but no `pip`, and the tools for Lemonnetes's own chart checks that work offline: Helm, its helm-unittest plugin, and typos. CI runs the chart's unit tests in the image, without Claude Code, so they keep working there. Markdown and link checks and the schema check, which needs the internet for its schemas, run in CI. Add the tools your projects need to the image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile), since a workspace can't install them without the internet.
+- **Tools:** the image carries Claude Code on a minimal Debian, with `git`, `curl`, `python3` with `pytest`, which agents' coding tasks commonly run, but no `pip`, and the tools for Lemonnetes's own chart checks that work offline: Helm, its helm-unittest plugin, and typos. CI runs the chart's unit tests in the image, without Claude Code, so they keep working there. Markdown and link checks and the schema check, which needs the internet for its schemas, run in CI. Add the tools your projects need to the image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile), since a workspace can't install them without the internet.
 
 ## Work on a repository
 
@@ -116,7 +116,7 @@ A workspace can't reach GitHub, so bring a repository in from a clone on your co
    GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git push demo:lemonnetes main main:my-change
    ```
 
-2. The agent's commits carry the name and email of your Coder account. To use others, such as the ones your pushes use, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Ana Example" --parameter git_email=ana@example.com`. Without `--always-prompt`, Coder's CLI 2.40.0 keeps the values from the last start instead.
+2. The agent's commits carry the name and email of your Coder account. To use others, such as the ones your pushes use, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Ana Example" --parameter git_email=ana@example.com`. Pass both values: without `--always-prompt`, Coder's CLI 2.40.0 keeps the values from the last start instead, and with it, the CLI asks for any value left out, offering the default.
 3. Open Claude Code in the repository, with `coder ssh -t demo -- 'cd lemonnetes && claude'`, and give it the task. It can't reach the issue tracker, so paste the issue's text into the prompt, and ask for what you'd ask of a person, such as:
 
    ```text
@@ -134,7 +134,7 @@ A workspace can't reach GitHub, so bring a repository in from a clone on your co
    git log -p main..my-change
    ```
 
-   Then push the branch and open the pull request as you would your own, in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+   Read its changes to `.github/` closely before you push, since a workflow it adds or changes runs with the repository's secrets once it's there, or push to a fork first. Then push the branch and open the pull request as you would your own, in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
 
 ## Add another agent
 
