@@ -49,7 +49,7 @@ while IFS=$'\t' read -r panel kind query; do
   found=
   # Every metric a query reads must be one Prometheus knows, so an empty answer can't hide a misspelled name.
   if ! [[ $query =~ node_drm_|node_hwmon_ ]]; then
-    { grep -oE '\b(kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+' <<< "$query" || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
+    { grep -oE '\b((kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+|l8s:[A-Za-z0-9_:]+)' <<< "$query" || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
     while read -r metric; do
       known=false
       for _ in $(seq 60); do
@@ -97,9 +97,16 @@ while IFS=$'\t' read -r panel kind query; do
   echo "$panel: $found series for $query"
 done < "$RUNNER_TEMP/checks.tsv"
 
-# Every pod in the namespaces cAdvisor keeps has a scope, and no workspace's pod name was stored.
+# cAdvisor is scraped, every pod in the namespaces it keeps has a scope, and no workspace's, sandbox's, or Open WebUI's
+# pod name was stored.
+for _ in $(seq 60); do
+  answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="monitoring"})' "$prometheus/query") || answer='{}'
+  jq -e '.data.result | length == 1' <<< "$answer" >/dev/null && break
+  sleep 5
+done
+jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no pod's memory from cAdvisor"; exit 1; }
 for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:pod_scope' \
-  'container_memory_working_set_bytes{namespace=~"agents|open-webui", pod!=""}'; do
+  'container_memory_working_set_bytes{namespace=~"agents|lemonade-sandboxes|open-webui.*", pod!=""}'; do
   for _ in $(seq 60); do
     answer=$(curl -fsS --data-urlencode "query=$check" "$prometheus/query") || answer='{}'
     jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null && break
@@ -108,7 +115,11 @@ for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:p
   jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null ||
     { echo "$(jq '.data.result | length' <<< "$answer") series for $check"; exit 1; }
 done
-if [ -n "$(kubectl -n agents get pods -o name 2>/dev/null)" ]; then
-  answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query")
-  jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
-fi
+# The agents playbook's demo, which runs first, leaves its workspace running.
+[ -n "$(kubectl -n agents get pods -o name)" ]
+for _ in $(seq 60); do
+  answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query") || answer='{}'
+  jq -e '.data.result | length == 1' <<< "$answer" >/dev/null && break
+  sleep 5
+done
+jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
