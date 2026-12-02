@@ -144,10 +144,18 @@ else
   kubectl get --raw "$coder_service/bin/coder-linux-amd64" > "$coder"
   chmod +x "$coder"
 fi
+[ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
 if ! "$coder" whoami >/dev/null 2>&1; then
-  (umask 077 && openssl rand -hex 16 > .demo/coder-password)
-  "$coder" login http://localhost:8080 --first-user-username ana --first-user-email ana@example.com --first-user-full-name Ana \
-    --first-user-password "$(cat .demo/coder-password)" --first-user-trial=false
+  if curl -sf -o /dev/null http://localhost:8080/api/v2/users/first; then
+    token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
+      curl -sf -H 'Content-Type: application/json' -d @- http://localhost:8080/api/v2/users/login | jq -b -r .session_token) ||
+      { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }
+    # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
+    printf '%s\n' "$token" | "$coder" login http://localhost:8080 >/dev/null
+  else
+    CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login http://localhost:8080 --first-user-username ana \
+      --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
+  fi
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
