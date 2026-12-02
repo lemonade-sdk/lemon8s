@@ -213,6 +213,48 @@ def test_the_responses_api_answers_too(gateway, model, keys):
     assert label(headers)["confidentiality"] == ["finance"]
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/v1/chat/completions", ANSWER),
+        ("/v1/messages", MESSAGE),
+        (
+            "/v1/responses",
+            {
+                "input": ANSWER["messages"][0]["content"],
+                "max_output_tokens": 32,
+                "reasoning": {"effort": "none"},
+            },
+        ),
+    ],
+)
+def test_a_streamed_answer_names_only_the_model_asked_for(
+    gateway, model, keys, path, body
+):
+    request = gateway.request(
+        path, {"model": model, **body, "stream": True}, key=keys["finance"]
+    )
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        streamed = answer.read()
+    events = [
+        json.loads(line.removeprefix(b"data:"))
+        for line in streamed.splitlines()
+        if line.startswith(b"data:") and line != b"data: [DONE]"
+    ]
+    named = [
+        carrier["model"]
+        for event in events
+        for carrier in (event, event.get("message"), event.get("response"))
+        if isinstance(carrier, dict) and "model" in carrier
+    ]
+    assert named, streamed
+    assert set(named) == {model}, named
+    assert b"user.lemonade-" not in streamed, streamed
+    assert b".gguf" not in streamed, streamed
+
+
 def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, keys):
     status, message, headers = gateway.call(
         "/v1/messages",
