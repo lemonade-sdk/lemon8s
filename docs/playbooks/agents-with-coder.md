@@ -116,7 +116,7 @@ A workspace can't reach GitHub, so bring a repository in from a clone on your co
    GIT_SSH_COMMAND="coder ssh" GIT_SSH_VARIANT=simple git push demo:lemonnetes main main:my-change
    ```
 
-2. The agent's commits carry the name and email of your Coder account. To use others, such as the ones your pushes use, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "username=Ana Example" --parameter user_email=ana@example.com`. Without `--always-prompt`, Coder's CLI 2.40.0 keeps the values from the last start instead.
+2. The agent's commits carry the name and email of your Coder account. To use others, such as the ones your pushes use, set the workspace's parameters, which restarts it: `coder restart demo --yes --always-prompt --parameter "git_name=Ana Example" --parameter git_email=ana@example.com`. Without `--always-prompt`, Coder's CLI 2.40.0 keeps the values from the last start instead.
 3. Open Claude Code in the repository, with `coder ssh -t demo -- 'cd lemonnetes && claude'`, and give it the task. It can't reach the issue tracker, so paste the issue's text into the prompt, and ask for what you'd ask of a person, such as:
 
    ```text
