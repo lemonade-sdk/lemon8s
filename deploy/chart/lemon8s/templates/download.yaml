@@ -3,9 +3,11 @@
 {{- $devices := include "lemon8s.devices" . | fromJson }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := (.Values.resources).requests | default dict }}
-{{- $recipes := list }}
+{{- /* Each recipe and the backend a model sets in its recipeOptions, or none for the recipe's default. */}}
+{{- $builds := list }}
 {{- range .Values.models }}
-{{- $recipes = append $recipes .recipe }}
+{{- $backend := get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString }}
+{{- $builds = append $builds (printf "%s:%s" .recipe (ternary "" $backend (eq $backend "auto"))) }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -96,6 +98,7 @@ spec:
             - |
               set -eu
               rm -f /var/lib/lemonade/lemon8s-download
+              {{- include "lemon8s.offline" . | nindent 14 }}
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "lemon8s: Lemonade didn't start"; exit 1; }
@@ -113,8 +116,10 @@ spec:
                   exit 1
                 }
               done
-              for recipe in {{ $recipes | uniq | sortAlpha | join " " }}; do
-                backend=$(curl -sf http://127.0.0.1:13305/api/v1/system-info |
+              for build in {{ $builds | uniq | sortAlpha | join " " }}; do
+                recipe=${build%%:*}
+                backend=${build#*:}
+                [ -n "$backend" ] || backend=$(curl -sf http://127.0.0.1:13305/api/v1/system-info |
                   RECIPE=$recipe perl -MJSON::PP -0777 -ne 'print decode_json($_)->{recipes}{$ENV{RECIPE}}{default_backend} // ""')
                 lemonade backends install "$recipe:$backend" || {
                   echo "lemon8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}"

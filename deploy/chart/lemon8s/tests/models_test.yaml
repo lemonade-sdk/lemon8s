@@ -29,7 +29,7 @@ tests:
               }
         template: configmap.yaml
 
-  - it: waits in an init container for its revision's download, then checks the pins offline, with the volume read-only
+  - it: waits in an init container for its revision's download, then checks the pins offline
     template: deployment.yaml
     release:
       revision: 3
@@ -80,13 +80,12 @@ tests:
           value:
             - name: data
               mountPath: /var/lib/lemonade
-              readOnly: true
             - name: defaults
               mountPath: /etc/lemonade
               readOnly: true
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'until \[ "\$\(cat /var/lib/lemonade/lemon8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127.0.0.1 --port 13305 --no-broadcast &\n'
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/lemon8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete \$c->\{offline\};[^\n]*\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "lemon8s: \$id differs from its pins\. .* kubectl -n lemonade exec deploy/lemonade -- lemonade delete \$id, and add it back\."\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\n$'

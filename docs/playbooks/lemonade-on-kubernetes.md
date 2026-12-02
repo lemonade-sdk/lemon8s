@@ -311,6 +311,8 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 
 **Lemonade says it's in offline mode.** It serves only declared models, and refuses `lemonade pull`. Declare the model, as [Declare models](#declare-models) shows.
 
+**`helm install --wait` fails with "PVC is not Bound".** Install without `--wait`, `--rollback-on-failure`, or `--atomic`: on storage that binds a volume once a pod first uses it, as K3s's and kind's default storage does, that pod is the download Job, which Helm starts only after it stops waiting, so finish with `helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values`.
+
 **`helm install` stops with "Set deviceGroups".** The pod needs the host groups that may open the GPU's device files. Pass `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
 **`helm install` or `helm upgrade` stops with "chart requires kubeVersion".** lemon8s needs Kubernetes 1.35 or newer, and `kubectl version` shows what the cluster runs. Upgrade the cluster first. For K3s, run its install script again with a newer `INSTALL_K3S_VERSION`, as in the README's step 1, one minor version at a time.

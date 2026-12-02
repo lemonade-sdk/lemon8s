@@ -109,7 +109,59 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *for recipe in llamacpp vllm; do\n'
+          pattern: '\n *for build in llamacpp: vllm:; do\n'
+
+  - it: also installs the build a model's recipeOptions name, once, and asks Lemonade only for defaults
+    template: download.yaml
+    documentIndex: 2
+    set:
+      backend: vulkan
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: Qwen3-0.6B-CPU
+          recipe: llamacpp
+          recipeOptions:
+            llamacpp_backend: cpu
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: Qwen3-0.6B-Q8-CPU
+          recipe: llamacpp
+          recipeOptions:
+            llamacpp_backend: cpu
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q8_0
+              files:
+                Qwen3-0.6B-Q8_0.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        - name: Qwen3-0.6B-Auto
+          recipe: llamacpp
+          recipeOptions:
+            llamacpp_backend: auto
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          recipeOptions:
+            vllm_backend: rocm
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *for build in llamacpp: llamacpp:cpu vllm:rocm; do\n *recipe=\$\{build%%:\*\}\n *backend=\$\{build#\*:\}\n *\[ -n "\$backend" \] \|\| backend=\$\(curl -sf http://127\.0\.0\.1:13305/api/v1/system-info \|\n'
 
   - it: holds Lemonade's devices, with the groups that may open them, while Lemonade is stopped
     template: download.yaml
@@ -193,7 +245,8 @@ tests:
             {
               "llamacpp": {
                 "backend": "auto"
-              }
+              },
+              "offline": false
             }
       - equal:
           path: data["models.txt"]
@@ -259,6 +312,9 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '!\$s->\{terminatingReplicas\}'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\nhost=\$KUBERNETES_SERVICE_HOST\ncase \$host in \*:\*\) host="\[\$host\]" ;; esac\napi="https://\$host:\$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/lemonade/deployments/lemonade"\n'
 
   - it: starts Lemonade after an install, upgrade, or rollback, once its download is done
     template: scale.yaml
@@ -391,3 +447,28 @@ tests:
             aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Qwen3-0.6B-Q4_0.gguf
       - notExists:
           path: data["download.json"]
+
+  - it: drops an offline saved in Lemonade's config.json before each Lemonade in its pod starts, so they stay offline
+    template: deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete \$c->\{offline\};[^\n]*\nlemond --host 127\.0\.0\.1 '
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value:
+            - sh
+            - -c
+            - |
+              set -eu
+              config=$HOME/.config/lemonade/config.json
+              [ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete $c->{offline}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+              exec lemond --host 0.0.0.0
+
+  - it: drops an offline saved in Lemonade's config.json before the download Job's Lemonade starts, so it can download
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'rm -f /var/lib/lemonade/lemon8s-download\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete \$c->\{offline\};[^\n]*\nlemond --host 127\.0\.0\.1 '

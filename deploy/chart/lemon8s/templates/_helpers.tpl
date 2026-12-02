@@ -289,7 +289,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
 {{- if .Values.models }}
-{{- $_ := set $files "download.json" (printf "%s\n" ($defaults | toPrettyJson)) }}
+{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
 {{- end }}
 {{- $pinned := list }}
 {{- range $i, $model := .Values.models }}
@@ -354,6 +354,14 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
 {{- end }}
 {{- toJson $files }}
+{{- end }}
+
+{{- /* Lemonade's saved settings override its defaults, so a saved offline is dropped before Lemonade
+starts, leaving each process the one its defaults file sets. A file that isn't a JSON object stays
+for Lemonade, which sets it aside and starts from its defaults. */}}
+{{- define "lemon8s.offline" -}}
+config=$HOME/.config/lemonade/config.json
+[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete $c->{offline}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
 {{- end }}
 
 {{- /* Checks each llama.cpp role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against

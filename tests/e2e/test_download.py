@@ -1,4 +1,4 @@
-"""The download Job: Lemonade takes turns with it, reaches nothing itself, stays stopped when it fails, and doesn't start on a file changed since."""
+"""The download Job: Lemonade takes turns with it, reaches nothing itself, stays offline whatever its saved settings say, stays stopped when the Job fails, and doesn't start on a file changed since."""
 
 import copy
 import datetime
@@ -6,6 +6,7 @@ import json
 import pathlib
 import socket
 import subprocess
+import time
 
 import pytest
 from conftest import kubectl
@@ -14,6 +15,13 @@ CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemon8s"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
+# Saves offline as true or false in Lemonade's config.json, as a setting changed through Lemonade is.
+SAVE_OFFLINE = (
+    'my $p = "$ENV{HOME}/.config/lemonade/config.json"; my $c = {};'
+    ' if (open my $f, "<", $p) { local $/; $c = decode_json(<$f>) }'
+    ' $c->{offline} = $ARGV[0] eq "true" ? JSON::PP::true : JSON::PP::false;'
+    ' open my $f, ">", $p or die $!; print $f encode_json($c)'
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -163,19 +171,29 @@ def test_a_file_changed_after_the_download_keeps_lemonade_from_starting(declared
             "pods",
             "-l",
             LEMONADE,
-            "--for=jsonpath={.status.initContainerStatuses[0].state.waiting.reason}=CrashLoopBackOff",
+            "--for=jsonpath={.status.initContainerStatuses[0].lastState.terminated.exitCode}=2",
             "--timeout=3m",
         )
         (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))[
             "items"
         ]
-        (checked,) = pod["status"]["initContainerStatuses"]
-        assert checked["lastState"]["terminated"]["exitCode"] == 2, checked
-        # The kubelet keeps only the last run of an init container, so not --previous.
-        log = kubectl("logs", pod["metadata"]["name"], "-c", "download")
-        assert f"{pinned}: FAILED" in log, log
-        assert f"lemon8s: user.{name} differs from its pins" in log, log
         assert "running" not in pod["status"]["containerStatuses"][0]["state"], pod
+        # The init container keeps retrying, and its log is the latest run's, so read one that has ended.
+        differs = f"lemon8s: user.{name} differs from its pins"
+        deadline = time.monotonic() + 120
+        while True:
+            log = subprocess.run(
+                ["kubectl", "-n", "lemonade", "logs", pod["metadata"]["name"]]
+                + ["-c", "download"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout
+            if differs in log or time.monotonic() > deadline:
+                break
+            time.sleep(1)
+        assert f"{pinned}: FAILED" in log, log
+        assert differs in log, log
     finally:
         image = kubectl(
             "get",
@@ -253,5 +271,43 @@ def test_adding_a_model_downloads_it_before_lemonade_serves_it(tmp_path, declare
             "--downloaded",
         )
         assert again["name"] in listed.split(), listed
+    finally:
+        roll_back()
+
+
+def test_an_offline_saved_in_lemonades_settings_changes_neither_lemonade_nor_the_download(
+    tmp_path, declared
+):
+    name = declared[0]["name"]
+    save = ["exec", "deploy/lemonade", "-c", "lemonade", "--", "perl", "-MJSON::PP"]
+    kubectl(*save, "-e", SAVE_OFFLINE, "false")
+    kubectl("delete", "pods", "-l", LEMONADE)
+    kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
+    pulled = subprocess.run(
+        ["kubectl", "-n", "lemonade", "exec", "deploy/lemonade", "-c", "lemonade"]
+        + ["--", "lemonade", "pull", f"user.{name}"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert pulled.returncode != 0, pulled
+    assert "Lemond is in offline mode" in pulled.stdout + pulled.stderr, pulled
+    kubectl(*save, "-e", SAVE_OFFLINE, "true")
+    saved = {**declared[0], "name": f"{name}-Saved"}
+    upgraded = upgrade_models(tmp_path, [*declared, saved])
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+        listed = kubectl(
+            "exec",
+            "deploy/lemonade",
+            "-c",
+            "lemonade",
+            "--",
+            "lemonade",
+            "list",
+            "--downloaded",
+        )
+        assert saved["name"] in listed.split(), listed
     finally:
         roll_back()
