@@ -31,33 +31,6 @@ flowchart TB
   pod --- gpu["GPU"]
 ```
 
-## Run it on Windows
-
-On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://rancherdesktop.io), which runs K3s in WSL2 and comes with Helm and `nerdctl`. The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 doesn't offer the NPU.
-
-1. Install [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which needs Windows 11 or Windows Server 2025, with WSL installed first. When it first starts, choose containerd as the container engine.
-2. Until the first release publishes them, build the CLI for Windows, `l8s.exe`, and the gateway's image from this repository, in Git Bash, which comes with Git for Windows. `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
-
-   ```bash
-   git clone https://github.com/lemonade-sdk/lemonnetes && cd lemonnetes
-   nerdctl build --target cli-windows --output type=local,dest=. crates
-   nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
-   ```
-
-3. Install Lemonnetes, which starts Rancher Desktop's Kubernetes and runs Lemonade on the CPU, reach the gateway at `localhost` through `l8s forward`, and connect an app, as the README's steps 2 and 3 say:
-
-   ```bash
-   ./l8s.exe install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev
-   ./l8s.exe forward >/dev/null &
-   ./l8s.exe user add ana
-   export L8S_KEY=$(./l8s.exe key create --user ana)
-   eval "$(./l8s.exe env --shell sh)"
-   curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" \
-     -d '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}'
-   ```
-
-In PowerShell, `l8s env | Invoke-Expression` sets the same variables.
-
 ## Run it on other distributions
 
 The chart supports Kubernetes 1.35 to 1.37, and should run on any distribution with a default storage class. To use a GPU, it needs the GPU vendor's device plugin, and to keep other pods out, a network plugin that enforces NetworkPolicy; with Cilium, set its `policyCIDRMatchMode` to `nodes`, so the gateway's NetworkPolicy can let it reach the API server. Every pull request tests it on the CPU, on Linux in K3s, kind, k0s, minikube, RKE2, and upstream Kubernetes set up by kubeadm with Cilium, and on Windows in Rancher Desktop. [Give each person a key](#give-each-person-a-key) says how each distribution loads the gateway's image and provides a LoadBalancer.
@@ -154,7 +127,7 @@ To configure Lemonade:
 
 The gateway serves HTTPS on port 13308 to apps on any computer that reaches the host. Each person gets a key of their own, with the tags of data their conversations hold, and each request goes only to an engine that serves exactly those tags, so data of different tags never shares an engine. With no `engines` set, the chart makes one for each chat model in `models`, for keys with no tags, with a `ctxSize` of 4,096, as the README's install does.
 
-1. The README's step 1 builds the gateway's image and the `l8s` CLI, and its step 2 hands the image to K3s; [Run it on Windows](#run-it-on-windows) builds both in Rancher Desktop. Until Lemonnetes's first release publishes the image, build it from this repository.
+1. The README's step 1 builds the gateway's image and the `l8s` CLI, and its step 2 hands the image to K3s; on Windows, `nerdctl` builds both where Rancher Desktop finds them. Until Lemonnetes's first release publishes the image, build it from this repository.
 
    Other distributions take an image you built in their own way:
 
@@ -250,7 +223,7 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
 
    The CLI refuses tags outside the User's clearance and a lifetime past `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` lists the keys issued, by ID. To close one, pass its ID, or the key on standard input so that it stays out of your shell's history: `l8s key close < key.txt`.
 
-6. Give the person their key, the gateway's URL, and the certificate to trust: the CA with cert-manager, otherwise the gateway's own certificate. `l8s env` prints them as `OPENAI_API_KEY`, from `L8S_KEY`, `OPENAI_BASE_URL`, and `L8S_CA`, the path where it saves the certificate, for sh, or with `--shell powershell`, for PowerShell. Have each app trust the certificate for this URL only, never system-wide. Check the key first:
+6. Give the person their key, the gateway's URL, and the certificate to trust: the CA with cert-manager, otherwise the gateway's own certificate. `l8s env` prints them as `OPENAI_API_KEY`, from `L8S_KEY`, `OPENAI_BASE_URL`, and `L8S_CA`, the path where it saves the certificate, in sh's syntax, or on Windows, PowerShell's, as the README's step 3 shows. Have each app trust the certificate for this URL only, never system-wide. Check the key first:
 
    ```bash
    eval "$(L8S_KEY=<their key> l8s env)"
@@ -412,7 +385,7 @@ To make that the default for every model, set `settings.ctx_size=8192` in an upg
 
 **How safe is it?** Without the gateway, only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings, though with the Lemonade release the chart pins, it can still load and delete models. Lemonade runs offline, and its pod reaches nothing: only the download Job reaches the internet. The pod runs without root, privileges, or a writable root filesystem. There's no TLS, everyone shares one key, and until llama.cpp's fix for [issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) ships in a Lemonade release, its cache can carry one conversation's content into another. With the gateway, [security.md](../security.md) states what Lemonnetes protects, and what it doesn't.
 
-**Does it run on Windows?** Yes, on the CPU, in Rancher Desktop, as [Run it on Windows](#run-it-on-windows) shows.
+**Does it run on Windows?** Yes, on the CPU, in Rancher Desktop, as the README's [Try it](../../README.md#try-it) shows.
 
 **Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`, but only AMD's GPU device plugin on a Strix Halo has been tested. NPUs are planned.
 

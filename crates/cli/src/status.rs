@@ -329,19 +329,19 @@ pub async fn env(
     shell: Shell,
     key_file: Option<PathBuf>,
 ) -> Result<String, String> {
-    let client = settings.client(false).await?;
     let url = if let Some(url) = &settings.gateway_url {
         url.clone()
     } else {
-        let service = Api::<Service>::namespaced(client.clone(), &settings.namespace)
-            .get(&settings.release)
-            .await
-            .map_err(|e| format!("reading Service {}: {e}", settings.release))?;
+        let service =
+            Api::<Service>::namespaced(settings.client(false).await?, &settings.namespace)
+                .get(&settings.release)
+                .await
+                .map_err(|e| format!("reading Service {}: {e}", settings.release))?;
         gateway_url(&service, Os::this())
     };
     let ca = match &settings.ca {
         Some(ca) => ca.clone(),
-        None => save_ca(client, settings).await?,
+        None => save_ca(settings.client(false).await?, settings).await?,
     };
     let key = match key_file {
         Some(path) => Some(

@@ -22,9 +22,11 @@ After the first release, the [roadmap](ROADMAP.md) plans answers that stop as so
 
 ## Try it
 
-These steps use K3s on Linux with an AMD GPU, and need `curl`, `git`, Helm, and Docker. For Windows, see [Run it on Windows](docs/playbooks/lemonade-on-kubernetes.md#run-it-on-windows), and for other distributions, [Run it on other distributions](docs/playbooks/lemonade-on-kubernetes.md#run-it-on-other-distributions). The host's `kernel.yama.ptrace_scope` must be 1 or more, as on Ubuntu by default, so an engine can't read another engine's memory through ptrace: `l8s install` stops at 0, and on a kernel without Yama, Lemonade starts with a warning in its log. Lemonnetes uses port 13308, so a Lemonade already running on the host can keep its 13305. The two then share the GPU's memory, with nothing dividing it, so either can take memory the other needs.
+On Linux, these steps use K3s with an AMD GPU, and need `curl`, `git`, Helm, and Docker. The host's `kernel.yama.ptrace_scope` must be 1 or more, as on Ubuntu by default, so an engine can't read another engine's memory through ptrace: `l8s install` stops at 0, and on a kernel without Yama, Lemonade starts with a warning in its log. Lemonnetes uses port 13308, so a Lemonade already running on the host can keep its 13305. The two then share the GPU's memory, with nothing dividing it, so either can take memory the other needs.
 
-1. Until the first release publishes them, build the `l8s` CLI and the gateway's image from this repository:
+On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which needs Windows 11 or Windows Server 2025, with WSL installed first, and comes with Helm and `nerdctl`; when it first starts, choose containerd as the container engine. WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods yet, and doesn't offer the NPU. For other distributions, see [Run it on other distributions](docs/playbooks/lemonade-on-kubernetes.md#run-it-on-other-distributions).
+
+1. Until the first release publishes them, build the `l8s` CLI and the gateway's image from this repository. On Linux:
 
    ```bash
    git clone https://github.com/lemonade-sdk/lemonnetes && cd lemonnetes
@@ -33,15 +35,27 @@ These steps use K3s on Linux with an AMD GPU, and need `curl`, `git`, Helm, and 
    docker save l8s-gateway:dev -o gateway.tar
    ```
 
-2. Install K3s without its bundled ingress, AMD's GPU device plugin, and Lemonnetes, with a model from the chart's [catalog](deploy/chart/lemonnetes/catalog.yaml), which pins each file by its SHA-256. Lemonade runs offline: a Job downloads the model and the llama.cpp build that runs it, and then Lemonade starts. The gateway serves it over HTTPS at the host's address, with a certificate of its own. With `--dry-run`, `l8s install` prints every step instead; sudo runs only K3s's install script, copies K3s's kubeconfig for you, and hands K3s the gateway's image.
+   On Windows, in PowerShell; `nerdctl` builds the image where Rancher Desktop's Kubernetes finds it:
+
+   ```powershell
+   git clone https://github.com/lemonade-sdk/lemonnetes; cd lemonnetes
+   nerdctl build --target cli-windows --output type=local,dest=. crates
+   nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
+   ```
+
+2. Install Lemonnetes with a model from the chart's [catalog](deploy/chart/lemonnetes/catalog.yaml), which pins each file by its SHA-256. On Linux, `l8s install` first installs K3s, without its bundled ingress, and AMD's GPU device plugin; on Windows, it starts Rancher Desktop's Kubernetes. Lemonade runs offline: a Job downloads the model and the llama.cpp build that runs it, and then Lemonade starts. The gateway serves it over HTTPS, with a certificate of its own. With `--dry-run`, `l8s install` prints every step instead; sudo runs only K3s's install script, copies K3s's kubeconfig for you, and hands K3s the gateway's image.
 
    ```bash
    ./l8s install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev --image-archive gateway.tar
    ```
 
-   `./l8s logs download -f` shows the download's progress, and `./l8s status` shows what isn't ready, and why.
+   ```powershell
+   .\l8s.exe install --chart deploy/chart/lemonnetes --model Qwen3-4B-Instruct-2507 --gateway-image l8s-gateway:dev
+   ```
 
-3. Give a person, here `ana`, a key, and connect an app with the gateway's URL, the key, and the certificate to trust, which `l8s env` sets. The first request loads the model, so it takes longer:
+   `l8s logs download -f` shows the download's progress, and `l8s status` shows what isn't ready, and why.
+
+3. Give a person, here `ana`, a key, and connect an app with the gateway's URL, the key, and the certificate to trust, which `l8s env` sets. On Linux, the gateway serves at the host's address; on Windows, at `localhost`, through `l8s forward`. The first request loads the model, so it takes longer:
 
    ```bash
    ./l8s user add ana
@@ -49,6 +63,15 @@ These steps use K3s on Linux with an AMD GPU, and need `curl`, `git`, Helm, and 
    eval "$(./l8s env)"
    curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" \
      -d '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}'
+   ```
+
+   ```powershell
+   Start-Process .\l8s.exe -ArgumentList forward -WindowStyle Hidden
+   .\l8s.exe user add ana
+   $env:L8S_KEY = .\l8s.exe key create --user ana
+   .\l8s.exe env | Invoke-Expression
+   '{"model": "Qwen3-4B-Instruct-2507", "messages": [{"role": "user", "content": "Hello"}]}' |
+     curl.exe --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" -d '@-'
    ```
 
    The OpenAI SDKs read these variables, and other apps take the same URL, key, and model name in their settings. Have each trust the certificate in `L8S_CA` for this URL only, never system-wide, as the playbook's [Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key) shows per app.
