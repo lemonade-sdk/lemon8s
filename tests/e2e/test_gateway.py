@@ -607,7 +607,7 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
         ("model", {"approvedFor": ["legal"]}, "approvedFor are immutable"),
     ],
 )
-def test_no_engine_changes_its_label_or_service_in_place(kind, spec, refusal):
+def test_no_engine_changes_its_label_or_service_in_place(gateway, kind, spec, refusal):
     name = kubectl("get", kind, "-o", "jsonpath={.items[0].metadata.name}")
     before = kubectl("get", kind, name, "-o", "jsonpath={.spec}")
     with pytest.raises(subprocess.CalledProcessError) as patched:
