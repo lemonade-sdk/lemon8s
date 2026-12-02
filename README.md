@@ -61,8 +61,8 @@ The chart supports Kubernetes 1.35 to 1.37, and should run on any distribution w
 3. Load a model and connect an app:
 
    ```bash
-   kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507
    kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &
+   kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507
    export OPENAI_BASE_URL=http://localhost:13308/v1
    export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
    curl "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" \

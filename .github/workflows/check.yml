@@ -304,6 +304,38 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3s
 
+  readme:
+    name: The README's steps, on K3s on the CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Try it's steps as written, with this checkout in place of the clone, and the CPU in place of the GPU
+        timeout-minutes: 40
+        run: |
+          script=$RUNNER_TEMP/try-it.sh
+          awk '/^## /{on = $0 == "## Try it"} on && /^   ```$/{code = 0} on && code{print substr($0, 4)} on && /^   ```bash$/{code = 1}' README.md > "$script"
+          clone='git clone https://github.com/lemonade-sdk/lemonnetes && cd lemonnetes'
+          install='helm install lemonade deploy/chart/lemonnetes '
+          if ! grep -qxF "$clone" "$script" || ! grep -qF "$install" "$script"; then
+            echo "::error::Try it no longer clones the repository and installs its chart as this job expects; update the job with it"
+            exit 1
+          fi
+          grep -vxF "$clone" "$script" | sed "s#^$install#&--set devices=null --set backend=cpu #" > "$script.ci"
+          bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"
+          grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/try-it.log"
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: KUBECONFIG=~/.kube/k3s.yaml bash .github/scripts/cluster-state.sh k3s
+
   windows-builds:
     name: Gateway image and CLI for Windows
     runs-on: ubuntu-24.04
@@ -464,7 +496,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, rust, helm3, comment-slop, release-version, e2e-cpu, windows-builds, e2e-windows, e2e-flavors]
+    needs: [lint, rust, helm3, comment-slop, release-version, e2e-cpu, readme, windows-builds, e2e-windows, e2e-flavors]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
