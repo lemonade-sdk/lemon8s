@@ -189,6 +189,8 @@ Control defines four custom resources:
 - a **Model**: Lemonade's definition of a model, with each file's pin;
 - a **ModelDeployment**: an engine, a model served for one label.
 
+The API server refuses any change to a ModelDeployment, and to a Model's source, checkpoints, or approvals, so no engine's label changes while it holds a prompt cache: a new label is a new engine.
+
 ### A gateway of Lemonetes's own (on main)
 
 Lemonetes's decisions read its own Users and Sessions, and no existing proxy made them without a plugin of Lemonetes's own. Checked:
@@ -221,7 +223,7 @@ A key is `l3s-` followed by 32 random bytes in hex. An operator runs `lemon3s se
 
 ### Routing by the key's exact label (on main)
 
-For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them, through the engine's Service name, and rewrites `model` to that engine's per-label name in Lemonade. Nothing a client sends changes the label. An engine counts as ready only when every ready endpoint of its Service, in any of its EndpointSlices, is on the engine's node; with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could still take one request, so connecting to the [verified endpoint's address](../ROADMAP.md#connect-to-the-verified-engine-endpoint) comes with several hosts.
+For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them, through the engine's Service name, and rewrites `model` to that engine's per-label name in Lemonade; the answer, and each event of a streamed one, gets back the name the client asked for. Nothing a client sends changes the label. An engine counts as ready only when every ready endpoint of its Service, in any of its EndpointSlices, is on the engine's node; with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could still take one request, so connecting to the [verified endpoint's address](../ROADMAP.md#connect-to-the-verified-engine-endpoint) comes with several hosts.
 
 ### The routes (on main)
 
@@ -237,7 +239,7 @@ On every route, `/v1/messages` included, the gateway refuses the top-level field
 
 ### The label on answers to a valid key (on main)
 
-Once the gateway knows a request's Session, its answer carries a `Lemon3s-Label` header, refusals included, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is Lemonetes's own versioned schema, shaped like the MCP convention. Answers given before the gateway knows the Session carry none: the readiness check, routes and methods it doesn't serve, and missing or invalid keys.
+Once the gateway knows a request's Session, its answer carries a `Lemon3s-Label` header, refusals included, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is Lemonetes's own versioned schema, shaped like the MCP convention. Answers given before the gateway knows the Session carry none: the readiness and liveness checks, routes and methods it doesn't serve, and missing or invalid keys.
 
 ### Bounds before and after the key (on main)
 
@@ -313,14 +315,14 @@ The template sets:
 
 - `ANTHROPIC_BASE_URL` to the gateway, and `ANTHROPIC_AUTH_TOKEN` to the person's key, which Claude Code sends as `Authorization: Bearer`;
 - `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_SUBAGENT_MODEL` all to the label's one model, so Claude Code's background calls don't need a second engine and a second weight copy;
-- `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the engine's context for one request, since Claude Code assumes 1,000,000 tokens for a model it doesn't recognize;
+- `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the engine's context for one request, since Claude Code assumes 1,000,000 tokens for a model it doesn't recognize, and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` to 4,096, the room it keeps for an answer inside that context;
 - `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, without which the prompt changes on every call and the prompt cache misses;
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`;
 - `NODE_EXTRA_CA_CERTS` to the gateway's CA.
 
 `lemonade launch claude` writes the same model settings. A measurement on a Strix Halo's GPU, with Claude Code calling Lemonade directly, chose the model and checked compaction ([findings](findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)):
 
-- **Compaction.** Claude Code saw 0 for every usage count, because Lemonade's Messages route doesn't ask llama-server for usage when it streams; llama-server b12233 reports usage when asked with `stream_options.include_usage`, as Lemonade already asks of vLLM, so the fix is a two-line change upstream. Claude Code estimates its context itself, though, and compacts on its own: in the trial, Qwen3-0.6B returned an empty summary, but on the Strix Halo, with Claude Code's context at 24,576 tokens, Qwen3.6-35B-A3B's 3 summaries kept a code planted in the first file it read, and the next turn answered with that code from memory. At that context, Claude Code refused every prompt without sending it until `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096` was set, since it reserves its default output budget inside the context. The template leaves that variable unset, and at the demo's 32,768 tokens Claude Code sends its requests.
+- **Compaction.** Claude Code saw 0 for every usage count, because Lemonade's Messages route doesn't ask llama-server for usage when it streams; llama-server b12233 reports usage when asked with `stream_options.include_usage`, as Lemonade already asks of vLLM, so the fix is a two-line change upstream. Claude Code estimates its context itself, though, and compacts on its own: in the trial, Qwen3-0.6B returned an empty summary, but on the Strix Halo, with Claude Code's context at 24,576 tokens, Qwen3.6-35B-A3B's 3 summaries kept a code planted in the first file it read, and the next turn answered with that code from memory. At that context, Claude Code refused every prompt without sending it until `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096` was set, since it reserves its default output budget inside the context. At the demo's 32,768 tokens without it, through the gateway on the same GPU, Claude Code compacted in every one of 15 task runs, 12 of them three times, where it stops with "Autocompact is thrashing", and refused some prompts as too long; with it, Claude Code compacted once and the next turn answered with the planted code. So the template sets it.
 - **The model.** Over five small tasks, each passed or failed by a test command, 3 times per task per model in randomized order, Qwen3.6-35B-A3B passed 15 of 15, at a median of 28.3 s per run. gpt-oss-120b also passed 15 of 15, at 27.8 s, but loaded, it left 3,076 MiB of the 64,043 MiB of GTT free for anything else on the host. So Qwen3.6-35B-A3B is the demo's model on a GPU host, and Qwen3-Coder-30B-A3B, which passed 14, its fallback. Qwen3-30B-A3B-Instruct-2507 passed 10, and so did gpt-oss-20b, which got 43 HTTP 500 errors from llama-server's output parser and waits on a fix to that parser in llama.cpp; [llama.cpp issue 32624](https://github.com/ggml-org/llama.cpp/issues/32624), open, is a bug on gfx1151 in gpt-oss's tool-call arguments.
 
 ### The person's key in the workspace (on main)

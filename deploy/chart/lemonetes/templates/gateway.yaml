@@ -104,6 +104,15 @@ spec:
               port: https
               scheme: HTTPS
             periodSeconds: 2
+          # Answered without control, so a stalled API server, which /readyz reports, never restarts the gateway.
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: https
+              scheme: HTTPS
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           securityContext:
             {{- include "lemon3s.containerSecurityContext" . | nindent 12 }}
           {{- with .Values.gateway.resources }}

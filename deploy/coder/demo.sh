@@ -6,19 +6,24 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|rancher-desktop" \
-    "[--workspace DIRECTORY] [--gateway-image IMAGE]" >&2
+    "[--workspace DIRECTORY] [--gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE]" >&2
   exit 2
 }
 
 distribution=
 workspace=deploy/coder/claude-code
 gateway_image=
+release=lemonade
+namespace=lemonade
+named=
 while [ $# -gt 0 ]; do
   case $1 in
-    --distribution | --workspace | --gateway-image) [ $# -ge 2 ] || usage ;;&
+    --distribution | --workspace | --gateway-image | --release | --namespace) [ $# -ge 2 ] || usage ;;&
     --distribution) distribution=$2 ;;
     --workspace) workspace=$2 ;;
     --gateway-image) gateway_image=$2 ;;
+    --release) release=$2 named=yes ;;
+    --namespace) namespace=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -29,6 +34,12 @@ case $distribution in
 esac
 if [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; then
   echo "$workspace needs a Dockerfile and a check.sh" >&2
+  exit 2
+fi
+if [ -z "$named" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
+  [ -z "$(helm -n "$namespace" list --selector lemon3s.io/demo=true --filter "^$release\$" -q)" ]; then
+  echo "Release $release in namespace $namespace isn't the demo's, so the script leaves it alone: pass --release $release" \
+    "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
   exit 2
 fi
 
@@ -77,23 +88,26 @@ build "$workspace_image" "$workspace"
 echo "== Lemonetes with its gateway, and an engine for agents"
 kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonetes/crds/
 first=()
-if ! helm -n lemonade status lemonade >/dev/null 2>&1; then
-  kubectl create namespace lemonade --dry-run=client -o yaml | kubectl apply -f -
-  kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted --overwrite
-  first=(--set devices=null --set backend=cpu --set service.type=ClusterIP)
+if ! helm -n "$namespace" status "$release" >/dev/null 2>&1; then
+  kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl label namespace "$namespace" pod-security.kubernetes.io/enforce=restricted --overwrite
+  first=(--labels lemon3s.io/demo=true --set devices=null --set backend=cpu --set service.type=ClusterIP)
 fi
-node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
+selector=app.kubernetes.io/instance=$release,app.kubernetes.io/component=lemonade
+node=$(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
 [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
-helm upgrade --install lemonade deploy/chart/lemonetes --namespace lemonade --timeout 30m --reset-then-reuse-values "${first[@]}" \
+helm upgrade --install "$release" deploy/chart/lemonetes --namespace "$namespace" --timeout 30m --reset-then-reuse-values "${first[@]}" \
   -f deploy/coder/demo.yaml --set gateway.image="$gateway_image" --set node="$node"
 if [ -n "$built" ]; then
   # An image built again keeps its tag, so the gateway restarts to run it.
-  kubectl -n lemonade rollout restart deploy/lemonade-gateway
+  kubectl -n "$namespace" rollout restart "deploy/$release-gateway"
 fi
-kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
-kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
-kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=5m
-engine=$(helm -n lemonade get values lemonade --all -o json | jq -b -c '.engines[0]')
+kubectl -n "$namespace" rollout status "deploy/$release" --timeout=15m
+kubectl -n "$namespace" rollout status "deploy/$release-gateway" --timeout=5m
+kubectl -n "$namespace" wait --for=condition=Ready modeldeployments --all --timeout=5m
+values=$(helm -n "$namespace" get values "$release" --all -o json)
+engine=$(jq -b -c '.engines[0]' <<< "$values")
+gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
 curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
@@ -105,16 +119,21 @@ if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   kubectl -n coder create secret generic coder-db --from-literal=password="$password" \
     --from-literal=url="postgres://coder:$password@postgres:5432/coder?sslmode=disable"
 fi
-kubectl apply -f deploy/coder/postgres.yaml -f deploy/coder/agents.yaml
+kubectl apply -f deploy/coder/postgres.yaml
+kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
+  jq -b --arg namespace "$namespace" --arg release "$release" '(.spec.egress[]?.to[] |
+    select(.podSelector.matchLabels["app.kubernetes.io/component"] == "gateway")) |=
+    (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] = $namespace | .podSelector.matchLabels["app.kubernetes.io/instance"] = $release)' |
+  kubectl apply -f -
 helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
 echo "== The gateway's certificate for workspaces, and a lemon3s User for ana"
-tls=$(kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
-kubectl -n lemonade get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon3s-ca.pem
+tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
+kubectl -n "$namespace" get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon3s-ca.pem
 kubectl -n agents create configmap lemon3s-ca --from-file=ca.crt=.demo/lemon3s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n lemonade get users.lemon3s.io ana >/dev/null 2>&1 || kubectl -n lemonade apply -f - <<'EOF'
+kubectl -n "$namespace" get users.lemon3s.io ana >/dev/null 2>&1 || kubectl -n "$namespace" apply -f - <<'EOF'
 apiVersion: lemon3s.io/v1alpha1
 kind: User
 metadata: {name: ana}
@@ -157,14 +176,23 @@ else
     --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
 fi
 ana_id=$("$coder" users show ana -o json | jq -b -e -r .id)
-if ! kubectl -n agents get secret "lemon3s-key-$ana_id" >/dev/null 2>&1; then
+# A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another.
+issuer=$(kubectl -n agents get secret "lemon3s-key-$ana_id" -o jsonpath='{.metadata.annotations.lemon3s\.io/namespace}' 2>/dev/null || true)
+if [ "$issuer" != "$namespace" ]; then
   (umask 077 && kubectl config view --raw -o json |
     jq -b '.users[].user += {"as": "lemon3s-demo", "as-groups": ["lemon3s:operators"]}' > .demo/operator.json)
-  key=$(KUBECONFIG=.demo/operator.json "$lemon3s" -n lemonade session create --user ana --expires 30d)
-  kubectl -n agents create secret generic "lemon3s-key-$ana_id" --from-literal=key="$key"
+  if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
+    kubectl -n agents get secret "lemon3s-key-$ana_id" -o jsonpath='{.data.key}' | base64 -d |
+      KUBECONFIG=.demo/operator.json "$lemon3s" -n "$issuer" session close
+  fi
+  key=$(KUBECONFIG=.demo/operator.json "$lemon3s" -n "$namespace" session create --user ana --expires 30d)
+  kubectl -n agents delete secret "lemon3s-key-$ana_id" --ignore-not-found
+  kubectl -n agents create secret generic "lemon3s-key-$ana_id" --from-literal=key="$key" --dry-run=client -o json |
+    jq -b --arg namespace "$namespace" '.metadata.annotations["lemon3s.io/namespace"] = $namespace' | kubectl create -f -
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
-  --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
+  --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
+  --variable max_output_tokens=4096 --variable gateway="$gateway_url" --yes
 
 echo "== ana's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then
@@ -189,8 +217,8 @@ fi
 
 echo "== demo's agent's answer through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
-lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
-gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon3s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13303/readyz || true")
+lemonade=$(kubectl -n "$namespace" get pod -l "$selector" -o jsonpath='{.items[0].status.podIP}')
+gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon3s/ca.crt -o /dev/null -w '%{http_code}' $gateway_url/readyz || true")
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."

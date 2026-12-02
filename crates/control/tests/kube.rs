@@ -579,25 +579,23 @@ async fn the_api_server_enforces_the_crd_rules() {
     for change in [
         json!({"spec": {"node": "elsewhere"}}),
         json!({"spec": {"model": "another"}}),
+        json!({"spec": {"trustedFor": ["finance", "legal"]}}),
+        json!({"spec": {"trustedFor": []}}),
+        json!({"spec": {"engineService": {"name": "elsewhere"}}}),
+        json!({"spec": {"engineService": null}}),
     ] {
         let (code, message) = refusal(
             cluster
                 .api::<ModelDeployment>()
-                .patch(DEPLOYMENT, &PatchParams::default(), &Patch::Merge(change))
+                .patch(DEPLOYMENT, &PatchParams::default(), &Patch::Merge(&change))
                 .await,
         );
-        assert_eq!(code, 422);
-        assert!(message.contains("immutable"), "{message}");
+        assert_eq!(code, 422, "{change}");
+        assert!(
+            message.contains("a ModelDeployment never changes"),
+            "{change}: {message}"
+        );
     }
-    cluster
-        .api::<ModelDeployment>()
-        .patch(
-            DEPLOYMENT,
-            &PatchParams::default(),
-            &Patch::Merge(json!({"spec": {"trustedFor": ["finance", "legal"]}})),
-        )
-        .await
-        .unwrap();
 
     cluster.delete_namespace().await;
 }
@@ -676,21 +674,22 @@ async fn the_api_server_enforces_the_model_rules() {
     for change in [
         json!({"spec": {"source": "modelscope"}}),
         json!({"spec": {"checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))}}}),
+        json!({"spec": {"approvedFor": ["finance", "legal"]}}),
+        json!({"spec": {"approvedFor": []}}),
     ] {
         let (code, message) = refusal(
             models
-                .patch("qwen3", &PatchParams::default(), &Patch::Merge(change))
+                .patch("qwen3", &PatchParams::default(), &Patch::Merge(&change))
                 .await,
         );
-        assert_eq!(code, 422);
-        assert!(message.contains("immutable"), "{message}");
+        assert_eq!(code, 422, "{change}");
+        assert!(message.contains("immutable"), "{change}: {message}");
     }
     let changed = models
         .patch(
             "qwen3",
             &PatchParams::default(),
             &Patch::Merge(json!({"spec": {
-                "approvedFor": ["finance", "legal"],
                 "recipe": "llamacpp-hrx",
                 "labels": ["vision"],
                 "recipeOptions": {"ctx_size": 8192, "llamacpp_args": "--no-mmap"},
