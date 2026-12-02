@@ -9,6 +9,19 @@ tr -d '\r' < docs/playbooks/dashboards.md | sed -n '/^## Install Prometheus and 
   grep '^helm ' > "$RUNNER_TEMP/dashboards.sh"
 [ "$(grep -c . "$RUNNER_TEMP/dashboards.sh")" = 3 ]
 bash -e "$RUNNER_TEMP/dashboards.sh"
+# The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
+# completion on each engine fills them, as a person's first request would.
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
+kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
+forward=$!
+curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
+for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
+  curl -fsS -o /dev/null --max-time 600 -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+    -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say hi.\"}]}" \
+    http://localhost:13398/v1/chat/completions
+done
+kill "$forward"
 kubectl -n monitoring wait --for=create statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=3m
 kubectl -n monitoring rollout status statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=5m
 kubectl -n monitoring rollout status statefulset/perses --timeout=5m
