@@ -8,7 +8,7 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # comment, so a rebuild installs the same versions. That's HTTP, since the image has no CA certificates yet, and
 # apt checks the snapshot's signature.
 RUN sed -i '/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}' /etc/apt/sources.list.d/debian.sources \
-  && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/snapshot
+  && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest \
   && rm -rf /var/lib/apt/lists/*
