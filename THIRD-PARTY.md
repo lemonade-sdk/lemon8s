@@ -1,12 +1,12 @@
 # Third-party software
 
-Lemonetes is under the [Apache License 2.0](LICENSE). Its gateway and its `lemon3s` CLI hold third-party code, and its docs use third-party models; this page lists both.
+Lemonnetes is under the [Apache License 2.0](LICENSE). Its gateway and its `l8s` CLI hold third-party code, and its docs use third-party models; this page lists both.
 
 ## What a release publishes
 
-- **The chart**, `lemonetes-<version>.tgz`, also on ghcr.io: Lemonetes's own templates. It runs Lemonade's image, which Lemonetes doesn't publish, under Lemonade's licenses.
-- **The gateway's image**, `ghcr.io/lemonade-sdk/lemon3s-gateway`, for amd64 and arm64: on an empty base, only the gateway's statically linked binary and the notices, at `/licenses/NOTICES.html`.
-- **The `lemon3s` CLI**, for Linux, macOS, and Windows, each on amd64 and arm64.
+- **The chart**, `lemonnetes-<version>.tgz`, also on ghcr.io: Lemonnetes's own templates. It runs Lemonade's image, which Lemonnetes doesn't publish, under Lemonade's licenses.
+- **The gateway's image**, `ghcr.io/lemonade-sdk/l8s-gateway`, for amd64 and arm64: on an empty base, only the gateway's statically linked binary and the notices, at `/licenses/NOTICES.html`.
+- **The `l8s` CLI**, for Linux, macOS, and Windows, each on amd64 and arm64.
 - **`NOTICES.html`**, the same notices the image carries: the license texts of all the third-party code below.
 - **`SHA256SUMS`**, each file's SHA-256.
 
@@ -14,7 +14,7 @@ Lemonetes is under the [Apache License 2.0](LICENSE). Its gateway and its `lemon
 
 ## What the gateway and the CLI contain
 
-Besides Lemonetes's own code:
+Besides Lemonnetes's own code:
 
 - **Rust crates**, each under Apache-2.0, MIT, BSD-3-Clause, ISC, Zlib, or Unicode-3.0, and the root certificates' data under CDLA-Permissive-2.0. CI refuses any other license, with [cargo-deny](crates/deny.toml).
 - **Rust's standard library**, under Apache-2.0 or MIT, with the crates it's built from.
@@ -28,7 +28,7 @@ None of this code is copyleft except GCC's runtime library, whose exception lets
 
 ## Models
 
-Lemonetes doesn't distribute models. Its docs use these, each under Apache-2.0 according to its Hugging Face card, which links Qwen's license:
+Lemonnetes doesn't distribute models. Its docs use these, each under Apache-2.0 according to its Hugging Face card, which links Qwen's license:
 
 | Model | License |
 | --- | --- |

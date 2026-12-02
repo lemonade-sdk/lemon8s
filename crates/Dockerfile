@@ -1,4 +1,4 @@
-# The gateway's image: docker build -t lemon3s-gateway crates
+# The gateway's image: docker build -t l8s-gateway crates
 # The CLI alone: docker build --target cli --output <directory> crates
 # The CLI for Windows: docker build --target cli-windows --output <directory> crates, or cli-windows-arm64 for Arm
 # The third-party notices alone: docker build --target notices --output <directory> crates
@@ -39,8 +39,8 @@ ARG TARGETARCH
 RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
     rustup target add "$target"; \
     cargo auditable zigbuild --release --locked --target "$target" -p gateway; \
-    cp "target/$target/release/lemon3s-gateway" /; \
-    touch -d @0 /lemon3s-gateway
+    cp "target/$target/release/l8s-gateway" /; \
+    touch -d @0 /l8s-gateway
 
 # Linked statically with musl, so it runs on any distribution.
 FROM zigbuild AS build-cli
@@ -48,10 +48,10 @@ ARG TARGETARCH
 RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
     rustup target add "$target"; \
     cargo zigbuild --release --locked --target "$target" -p cli; \
-    cp "target/$target/release/lemon3s" /
+    cp "target/$target/release/l8s" /
 
 FROM scratch AS cli
-COPY --from=build-cli /lemon3s /lemon3s
+COPY --from=build-cli /l8s /l8s
 
 FROM rust AS build-windows
 RUN apt-get update; \
@@ -67,7 +67,7 @@ COPY . .
 RUN cargo build --release --locked -p cli --target x86_64-pc-windows-gnu
 
 FROM scratch AS cli-windows
-COPY --from=build-windows /src/target/x86_64-pc-windows-gnu/release/lemon3s.exe /lemon3s.exe
+COPY --from=build-windows /src/target/x86_64-pc-windows-gnu/release/l8s.exe /l8s.exe
 
 # Rust's gnullvm targets expect LLVM's MinGW toolchain, whose libunwind zig also provides. -Brepro is
 # LLD's --no-insert-timestamp.
@@ -77,7 +77,7 @@ RUN rustup target add aarch64-pc-windows-gnullvm; \
     cargo zigbuild --release --locked --target aarch64-pc-windows-gnullvm -p cli
 
 FROM scratch AS cli-windows-arm64
-COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/lemon3s.exe /lemon3s.exe
+COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/l8s.exe /l8s.exe
 
 FROM scratch AS about-amd64
 ADD --checksum=sha256:3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 \
@@ -107,7 +107,7 @@ COPY --from=build-notices /licenses/NOTICES.html /NOTICES.html
 # Its files carry a fixed time, which rewrite-timestamp keeps: BuildKit reuses a layer by its files' contents, so
 # a layer cached from another commit's build must match one built at this commit's SOURCE_DATE_EPOCH.
 FROM scratch
-COPY --from=build /lemon3s-gateway /lemon3s-gateway
+COPY --from=build /l8s-gateway /l8s-gateway
 COPY --from=build-notices /licenses /licenses
 USER 10002:10002
-ENTRYPOINT ["/lemon3s-gateway"]
+ENTRYPOINT ["/l8s-gateway"]
