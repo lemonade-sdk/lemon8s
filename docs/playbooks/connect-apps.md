@@ -1,0 +1,60 @@
+# Connect apps to the gateway
+
+Every app needs four things, which the steps of the playbook's [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) produce:
+
+- **The URL,** `https://<address>:13308/v1`, at an address the gateway's certificate names, as step 3 says. The certificate always names `localhost`, where `kubectl -n lemonade port-forward svc/lemonade 13308` serves the gateway on your own computer.
+- **A key** from `l8s session create`, as step 5 issues it. The app acts as that key's person, at its tags, for everyone who uses the app.
+- **A model name** from the install's [`models`](lemonade-on-kubernetes.md#declare-models).
+- **`l8s-ca.pem`,** the certificate step 6 saves, which the app trusts for this URL only, never system-wide.
+
+## Open WebUI
+
+[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. Checked with Open WebUI 0.13.5, from its Helm chart 18.5.0, running in the cluster beside Lemonnetes, with its image pinned by digest in [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml).
+
+Open WebUI's server sends one key to the gateway for all of its users, so everyone who signs in to it acts as that key's person, at its tags. A key per person would need Open WebUI's direct connections, from each person's browser, and those need CORS, which the gateway doesn't serve yet ([More routes](../../ROADMAP.md#more-routes)). Until then, install one Open WebUI for each person, or for people who may share a key, each in a namespace of its own.
+
+Run these from the repository's root, with the `operator.json` that the README's step 4 makes; on Windows, in Git Bash, after [Run it on Windows](lemonade-on-kubernetes.md#run-it-on-windows):
+
+1. Make a namespace for ana's Open WebUI, with the gateway's certificate and a key that goes straight into a Secret:
+
+   ```bash
+   kubectl create namespace open-webui
+   kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
+   kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > l8s-ca.pem
+   kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt=l8s-ca.pem
+   KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana --expires 30d |
+     jq -b -R '{apiVersion: "v1", kind: "Secret", metadata: {name: "l8s-key"}, stringData: {key: .}}' | kubectl -n open-webui create -f -
+   ```
+
+2. Install Open WebUI's chart, checked by its SHA-256. The first install downloads its 1.6 GB image:
+
+   ```bash
+   curl -fsSL -o open-webui-18.5.0.tgz https://helm.openwebui.com/open-webui-18.5.0.tgz
+   echo "20f797d3daa89081aa96a8aea7bdf893029d6ec121e5b0af9d6c33a0e3385d53  open-webui-18.5.0.tgz" | sha256sum -c -
+   helm install open-webui open-webui-18.5.0.tgz --namespace open-webui -f deploy/open-webui/values.yaml
+   kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
+   ```
+
+3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI. Its model menu lists the models the key may use:
+
+   ```bash
+   kubectl -n open-webui port-forward svc/open-webui 8080:80 >/dev/null &
+   ```
+
+[values.yaml](../../deploy/open-webui/values.yaml) sets:
+
+- **The URL and the key:** `openaiBaseApiUrl` is the gateway's address inside the cluster, which its certificate names, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI reads both again whenever it starts; a change in its **Admin Settings** lasts until then.
+- **The certificate:** `AIOHTTP_CLIENT_SESSION_SSL` names the CA file. It's the narrowest setting that works, since Open WebUI has none for one connection alone: it covers its server's connections to models, sign-in providers, web search, webhooks, and the like, which then trust that file in place of the public CAs. So it makes Open WebUI trust nothing else, and those other services can't be reached over HTTPS.
+- **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads, the image turns off telemetry, and `OLLAMA_BASE_URL` stops Open WebUI from looking for Ollama when it starts. On kind, through startup, sign-in, and a chat, its pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Web search, image generation, sign-in through another provider, and the other features that call outside services stay off until an admin turns them on, and even then the NetworkPolicy blocks them.
+- **The network:** a NetworkPolicy lets the pod reach cluster DNS and the gateway, nothing else, and accepts connections only on its port, 8080. It names the gateway's namespace and release, `lemonade`; change them for another install.
+- **The pod:** it runs under restricted Pod Security, without root, and keeps its accounts and chats on a 2 GiB volume.
+
+After each answer, Open WebUI asks the model for the chat's title, tags, and follow-up questions, with the same key. Without `AIOHTTP_CLIENT_SESSION_SSL`, the model menu is empty, and `kubectl -n open-webui logs statefulset/open-webui` shows `CERTIFICATE_VERIFY_FAILED`. To serve Open WebUI to others, give it an HTTPS address of its own, such as through its chart's `ingress` values.
+
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To replace it, delete the `l8s-key` Secret, issue a key into it again as in step 1, and restart Open WebUI with `kubectl -n open-webui rollout restart statefulset/open-webui`. When the gateway's certificate changes, make the `l8s-ca` ConfigMap again and restart it the same way. To remove Open WebUI, with its volume, accounts, and chats, close its key, then uninstall it:
+
+```bash
+kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=operator.json ./l8s -n lemonade session close
+helm -n open-webui uninstall open-webui
+kubectl delete namespace open-webui
+```
