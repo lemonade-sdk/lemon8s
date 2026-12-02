@@ -32,6 +32,24 @@ prometheusOperator:
     image:
       sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304
 prometheus:
+  serviceAccount:
+    createTokenSecret: false
+  # Only Perses, and Prometheus scraping itself, reach Prometheus.
+  networkPolicy:
+    enabled: true
+    egress:
+      - {}
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: perses
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 9090
+          - port: 8080
   prometheusSpec:
     image:
       sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba
@@ -50,6 +68,15 @@ prometheus-node-exporter:
     - --collector.cpu
     - --collector.meminfo
     - --collector.drm
+  networkPolicy:
+    enabled: true
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 9100
   prometheus:
     monitor:
       relabelings:

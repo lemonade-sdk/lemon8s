@@ -4,7 +4,7 @@ A dashboard shows each host's GPU, CPU, and memory, and what the gateway sends i
 
 ## Install Prometheus and Perses
 
-kube-prometheus-stack installs the Prometheus Operator, one Prometheus, and node-exporter on every node, which reads the host's CPU, memory, and AMD GPUs. [Its values](../../deploy/monitoring/kube-prometheus-stack.yaml) leave out everything else the chart can run, such as Alertmanager and Grafana. Perses gets [values](../../deploy/monitoring/perses.yaml) that make it read-only, with Prometheus as its data source and the dashboard from Lemonnetes's chart. From a clone of this repository:
+kube-prometheus-stack installs the Prometheus Operator, one Prometheus, and node-exporter on every node, which reads the host's CPU, memory, and AMD GPUs. [Its values](../../deploy/monitoring/kube-prometheus-stack.yaml) leave out everything else the chart can run, such as Alertmanager and Grafana, and let only Perses reach Prometheus, and only Prometheus reach node-exporter. Perses gets [values](../../deploy/monitoring/perses.yaml) that make it read-only, with Prometheus as its data source and the dashboard from Lemonnetes's chart. node-exporter reads the host's `/proc` and `/sys`, which the baseline and restricted Pod Security levels forbid, so on a cluster that enforces either by default, first run `kubectl create namespace monitoring` and `kubectl label namespace monitoring pod-security.kubernetes.io/enforce=privileged`. From a clone of this repository:
 
 ```bash
 helm install kube-prometheus-stack kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts --version 94.4.0 --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
@@ -25,7 +25,7 @@ Perses loads the dashboard within two minutes. Prometheus keeps 7 days of data, 
 kubectl -n monitoring port-forward svc/perses 8080
 ```
 
-Open <http://localhost:8080>, then the `lemonnetes` project and its `Lemonnetes` dashboard. Anyone who can run that command can read every graph; no one can change them from Perses. From another computer, forward the port over SSH, as [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does.
+Open <http://localhost:8080>, then the `lemonnetes` project and its `Lemonnetes` dashboard. NetworkPolicies keep every pod out of Perses, which runs any query it's given, so only someone who may port-forward in `monitoring` reads the graphs, and no one can change them from Perses. From another computer, forward the port over SSH, as [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does.
 
 ## On Windows
 

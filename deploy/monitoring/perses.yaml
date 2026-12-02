@@ -28,6 +28,17 @@ volumeMounts:
 testFramework:
   enabled: false
 extraObjects:
+  # No pod reaches Perses, which runs any query it's given; kubectl port-forward still does.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: perses
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: perses
+      policyTypes:
+        - Ingress
   - apiVersion: v1
     kind: ConfigMap
     metadata:
