@@ -152,16 +152,22 @@ kube-state-metrics:
   prometheus:
     monitor:
       http:
-        # A sandbox's pod and owner names stay out, as in cAdvisor; its UID joins them.
+        # Of a sandbox, only kube_pod_labels, with no pod name, for the rules to join its
+        # caller's kind by its UID: its pod's, owners', and Job's names can name a person.
         metricRelabelings:
+          - sourceLabels: [namespace, __name__]
+            regex: lemonade-sandboxes;kube_pod_labels
+            targetLabel: __tmp_sandbox_kept
+            replacement: "true"
+          - sourceLabels: [namespace, __tmp_sandbox_kept]
+            regex: lemonade-sandboxes;
+            action: drop
           - sourceLabels: [namespace]
             regex: lemonade-sandboxes
             targetLabel: pod
             replacement: ""
-          - sourceLabels: [namespace]
-            regex: lemonade-sandboxes
-            targetLabel: created_by_name
-            replacement: ""
+          - regex: __tmp_sandbox_kept
+            action: labeldrop
   rbac:
     extraRules:
       - apiGroups: [l8s.io]

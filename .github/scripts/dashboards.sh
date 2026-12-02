@@ -128,6 +128,14 @@ for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:p
   jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null ||
     { echo "$(jq '.data.result | length' <<< "$answer") series for $check"; exit 1; }
 done
+# In the namespaces whose names can name a person, every stored series carries only these labels: no pod, owner, or
+# Job name.
+allowed='__name__ namespace uid scope node job instance endpoint service container label_app_kubernetes_io_name label_app_kubernetes_io_component label_l8s_io_caller_kind'
+names=$(curl -fsS -G --data-urlencode 'match[]={namespace=~"agents|lemonade-sandboxes|open-webui.*"}' \
+  --data-urlencode "start=$(($(date +%s) - 3600))" "$prometheus/series" | jq -r '[.data[] | keys[]] | unique | .[]' | tr -d '\r')
+for name in $names; do
+  [[ " $allowed " == *" $name "* ]] || { echo "a series in a person's namespace has the label $name"; exit 1; }
+done
 # The agents playbook's demo, which runs first, leaves its workspace running.
 [ -n "$(kubectl -n agents get pods -o name)" ]
 for _ in $(seq 60); do
