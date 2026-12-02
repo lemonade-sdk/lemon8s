@@ -142,7 +142,7 @@ if ! kill -0 "$(cat .demo/port-forward.pid 2>/dev/null)" 2>/dev/null || ! curl -
   done
 fi
 url=http://127.0.0.1:$port
-curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
+curl -sSf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
   { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
 coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
 if [ "$distribution" = rancher-desktop ]; then
