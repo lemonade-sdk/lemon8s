@@ -180,7 +180,7 @@ Lemonade's pod holds every label's conversations in flight and runs engine build
 
 ## The gateway
 
-The gateway is lemon8s's own Rust program, and the only way in. It terminates TLS, checks each request's key, picks the engine by the key's label, checks the request's fields, and streams the answer back. Control runs in the same process: a library that reads people, keys, models, and engines from the Kubernetes API and decides each request. It sees metadata, never prompts. The gateway runs as one Deployment, with one replica and a `Recreate` rollout, so a restart is a short outage of the front door.
+The gateway is lemon8s's own Rust program, and the only way in. It terminates TLS, checks each request's key, picks the engine by the key's label, checks the request's fields, and streams the answer back. Control runs in the same process: a library that reads people, keys, models, and engines from the Kubernetes API and decides each request. It sees metadata, never prompts. The gateway runs as one Deployment, with one replica and a `Recreate` rollout, so a restart is a short outage of the front door. Kubernetes restarts it when it stops answering its liveness probe, which it answers in plain HTTP on a port of its own that only its node reaches, so neither a stalled API server nor a TLS port whose every connection is taken restarts it.
 
 Control defines four custom resources:
 
@@ -239,7 +239,7 @@ On every route, `/v1/messages` included, the gateway refuses the top-level field
 
 ### The label on answers to a valid key (on main)
 
-Once the gateway knows a request's Session, its answer carries a `Lemon8s-Label` header, refusals included, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is lemon8s's own versioned schema, shaped like the MCP convention. Answers given before the gateway knows the Session carry none: the readiness and liveness checks, routes and methods it doesn't serve, and missing or invalid keys.
+Once the gateway knows a request's Session, its answer carries a `Lemon8s-Label` header, refusals included, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is lemon8s's own versioned schema, shaped like the MCP convention. Answers given before the gateway knows the Session carry none: the readiness check, routes and methods it doesn't serve, and missing or invalid keys.
 
 ### Bounds before and after the key (on main)
 

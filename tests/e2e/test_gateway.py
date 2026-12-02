@@ -545,12 +545,26 @@ def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
     assert body["error"]["code"] == "no_deployment_for_label", body
 
 
-def test_the_gateway_is_live_without_a_key(gateway):
-    request = gateway.request("/livez", authorized=False)
-    with urllib.request.urlopen(request, timeout=60, context=gateway.context) as answer:
-        assert answer.status == 200
-        assert answer.read() == b"ok"
-        assert "lemon8s-label" not in answer.headers
+def test_the_gateway_is_live_on_its_health_port_which_its_tls_port_doesnt_serve(
+    gateway,
+):
+    status, body, headers = gateway.call("/livez", authorized=False)
+    assert status == 404, body
+    assert "lemon8s-label" not in headers, headers
+    (pod,) = json.loads(
+        kubectl(
+            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "json"
+        )
+    )["items"]
+    unhealthy = kubectl(
+        "get",
+        "events",
+        "--field-selector",
+        f"involvedObject.name={pod['metadata']['name']},reason=Unhealthy",
+        "-o",
+        "jsonpath={.items[*].message}",
+    )
+    assert "Liveness" not in unhealthy, unhealthy
 
 
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
