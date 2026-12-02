@@ -72,6 +72,13 @@ resource "coder_agent" "main" {
   api_key_scope = "no_user_data"
 }
 
+module "git_config" {
+  source             = "registry.coder.com/coder/git-config/coder"
+  version            = "1.0.35"
+  agent_id           = coder_agent.main.id
+  allow_email_change = true
+}
+
 resource "coder_app" "claude" {
   agent_id     = coder_agent.main.id
   slug         = "claude"
