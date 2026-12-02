@@ -72,19 +72,11 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 
 ### Several hosts
 
-- **What it is:** several hosts in one cluster behind one gateway. Hosts join and leave with one command; admins set each host's trust and owner labels, checked against the owner's clearance; a workstation's owner consents at join; and a conformance check keeps engines off a host until it passes.
+- **What it is:** the rest of several hosts, beyond the chart's `hosts`, which already serves from several hosts behind one gateway with models shared over the LAN. Hosts join and leave with one command; admins set each host's trust and owner labels, checked against the owner's clearance; a workstation's owner consents at join; and a conformance check keeps engines off a host until it passes.
 - **Why:** one host is a single point of failure, and one host's GPU memory caps a team's engines: a Strix Halo's 62.5 GiB of GTT fits three Qwen3-30B-A3B engines, each taking 4 requests of 8,192 tokens. On the prototype, one such engine took 19.4 GiB of GTT (in Docker, one run), so three take 58.2 GiB (derived).
 - **Evidence:** on the prototype, with two Strix Halos over 1 GbE, a new host answered its first request 180 s after its join, 158.5 s of it pulling a 17.4 GB model from a peer ([more in the proposal](docs/proposals/several-hosts.md#the-evidence)).
 - **Brought in by:** a second host joining.
 - **Design:** [Several hosts](docs/proposals/several-hosts.md).
-
-### Models distributed as images
-
-- **What it is:** the download Job packs each model, and the engine builds, as an OCI image and pushes it to a registry in the cluster; hosts mount them as read-only image volumes and pull them from peers.
-- **Why:** in the first release, the download Job writes models into one host's volume; with several hosts, each would download every model from the internet itself.
-- **Evidence:** on the prototype, with two Strix Halos, a 17.4 GB model pulled from a peer in 158 s at 1 GbE, and three packs on two hosts gave the same digest ([more in the proposal](docs/proposals/several-hosts.md#models-as-images)).
-- **Brought in by:** a second host joining.
-- **Design:** [Several hosts](docs/proposals/several-hosts.md#models-as-images).
 
 ### The queue by band
 
@@ -138,13 +130,6 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 - **Why:** in the first release, the key sits in the agent's container, so a steered agent can read it, and use it until it expires.
 - **Evidence:** design analysis.
 - **Brought in by:** the audit showing a workspace's key used from outside its pod, or a team's review requiring the key out of the agent's container.
-
-### Connect to the verified engine endpoint
-
-- **What it is:** the gateway connects to the address of the engine endpoint that control verified, instead of to the engine's Service name.
-- **Why:** the gateway sends each request to the engine's Service name, so with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could receive one request. On one host, every ready endpoint is that host's Lemonade.
-- **Evidence:** design analysis.
-- **Brought in by:** a second host joining, with [several hosts](docs/proposals/several-hosts.md).
 
 ### A front door per label
 

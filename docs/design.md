@@ -61,7 +61,7 @@ The trial didn't test the gateway, per-person keys, a model large enough for rea
 
 ## The host and the cluster
 
-Everything runs on one host: Lemonade, the gateway, Coder, and the workspaces. Several hosts behind one gateway are on the [roadmap](../ROADMAP.md).
+By default, everything runs on one host: Lemonade, the gateway, Coder, and the workspaces. With the chart's `hosts`, several hosts form one K3s cluster behind one gateway, each with a Lemonade of its own, and get their models as images from a registry on the server and from each other; the playbook's [Run it on several hosts](playbooks/lemonade-on-kubernetes.md#run-it-on-several-hosts) sets it up. Joining and leaving with one command, trust and owner labels, and conformance checks are on the [roadmap](../ROADMAP.md#several-hosts).
 
 ### Any Kubernetes distribution in CI (on main)
 
@@ -225,7 +225,7 @@ A key is `l8s-` followed by 32 random bytes in hex. An operator runs `l8s sessio
 
 ### Routing by the key's exact label (on main)
 
-For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them, through the engine's Service name, and rewrites `model` to that engine's per-label name in Lemonade; the answer, and each event of a streamed one, gets back the name the client asked for. Nothing a client sends changes the label. An engine counts as ready only when every ready endpoint of its Service, in any of its EndpointSlices, is on the engine's node; with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could still take one request, so connecting to the [verified endpoint's address](../ROADMAP.md#connect-to-the-verified-engine-endpoint) comes with several hosts.
+For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them and rewrites `model` to that engine's per-label name in Lemonade; the answer, and each event of a streamed one, gets back the name the client asked for. Nothing a client sends changes the label. An engine counts as ready only when every ready endpoint of its Service, in any of its EndpointSlices, is on the engine's node, and the gateway connects to that endpoint's address, never the Service's name, so a pod that becomes ready on another node before control's watch sees it takes no request. With engines of one label on several hosts, the gateway keeps each key's requests on the engine it last used while that engine has room, so the key's prompt cache holds, and otherwise takes the engine with the most free slots.
 
 ### The routes (on main)
 
