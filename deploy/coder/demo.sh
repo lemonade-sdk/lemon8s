@@ -114,10 +114,10 @@ curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.
 echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
+# Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
-  password=$(openssl rand -hex 16)
-  kubectl -n coder create secret generic coder-db --from-literal=password="$password" \
-    --from-literal=url="postgres://coder:$password@postgres:5432/coder?sslmode=disable"
+  openssl rand -hex 16 | jq -R -b '{apiVersion: "v1", kind: "Secret", metadata: {name: "coder-db"},
+    stringData: {password: ., url: "postgres://coder:\(.)@postgres:5432/coder?sslmode=disable"}}' | kubectl -n coder create -f -
 fi
 kubectl apply -f deploy/coder/postgres.yaml
 kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
@@ -150,6 +150,7 @@ for _ in $(seq 60); do
   [ -n "$port" ] && break
   sleep 1
 done
+[ -n "$port" ] || { echo "kubectl didn't forward Coder to a port; .demo/port-forward.log says why" >&2; exit 1; }
 url=http://127.0.0.1:$port
 # Not curl -o /dev/null, which Git Bash passes to a Windows curl that can't open it.
 curl -sSf --retry 60 --retry-delay 1 --retry-all-errors "$url/healthz" > /dev/null ||
@@ -187,8 +188,8 @@ if [ "$issuer" != "$namespace" ]; then
   fi
   key=$(KUBECONFIG=.demo/operator.json "$lemon3s" -n "$namespace" session create --user ana --expires 30d)
   kubectl -n agents delete secret "lemon3s-key-$ana_id" --ignore-not-found
-  kubectl -n agents create secret generic "lemon3s-key-$ana_id" --from-literal=key="$key" --dry-run=client -o json |
-    jq -b --arg namespace "$namespace" '.metadata.annotations["lemon3s.io/namespace"] = $namespace' | kubectl create -f -
+  printf '%s' "$key" | jq -R -b --arg name "lemon3s-key-$ana_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
+    metadata: {name: $name, annotations: {"lemon3s.io/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
@@ -222,7 +223,7 @@ gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon3s/ca.crt -o /de
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
-[ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+[ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ] || exit 1
 
 cat <<EOF
 

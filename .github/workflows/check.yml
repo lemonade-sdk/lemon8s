@@ -241,6 +241,9 @@ jobs:
     name: End-to-end on K3s, after an upgrade
     runs-on: ubuntu-24.04
     timeout-minutes: 65
+    env:
+      # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
+      HELM_MAX_HISTORY: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

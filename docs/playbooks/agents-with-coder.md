@@ -78,8 +78,11 @@ export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PW
 
    ```bash
    id=$(coder users show lee -o json | jq -b -r .id)
-   kubectl -n agents create secret generic "lemon3s-key-$id" --from-literal=key="$(KUBECONFIG=.demo/operator.json lemon3s -n lemonade session create --user lee --expires 30d)"
+   KUBECONFIG=.demo/operator.json lemon3s -n lemonade session create --user lee --expires 30d |
+     kubectl -n agents create secret generic "lemon3s-key-$id" --from-file=key=/dev/stdin
    ```
+
+   The key goes through a pipe, so it never shows in a process list as an argument would. On Windows, where kubectl can't open `/dev/stdin`, `demo.sh` shows a way that works everywhere.
 
    Add `--label` with tags to give the key tags, as long as an engine serves the template's model for exactly those tags.
 3. They create a workspace from the `claude-code` template, in the dashboard or with `coder create --template claude-code <name>`.
