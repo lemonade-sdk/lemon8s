@@ -24,8 +24,6 @@
 {{- fail (printf "engine %s serves %s, which models doesn't list" .name .model) }}
 {{- end }}
 {{- end }}
-{{- /* Recipes whose files Lemonade lists, so the pod checks their pins: it lists a vLLM model as its snapshot directory, and FastFlowLM keeps its own downloads. */}}
-{{- $pinned := list "llamacpp" "llamacpp-hrx" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -50,10 +48,10 @@ data:
   {{- end }}
   model-{{ $i }}.json: |
     {{- $definition | toPrettyJson | nindent 4 }}
-  {{- if has $model.recipe $pinned }}
   {{- range $role, $checkpoint := $model.checkpoints }}
+  {{- with $checkpoint.files }}
   model-{{ $i }}-{{ $role }}.sha256: |
-    {{- range $path, $sha256 := $checkpoint.files }}
+    {{- range $path, $sha256 := . }}
     {{ $sha256 }}  {{ $path }}
     {{- end }}
   {{- end }}
@@ -91,8 +89,8 @@ data:
   {{- with .Values.models }}
   models.txt: |
     {{- range $i, $model := . }}
-    {{- if has $model.recipe $pinned }}
-    {{- range $role, $_ := $model.checkpoints }}
+    {{- range $role, $checkpoint := $model.checkpoints }}
+    {{- if $checkpoint.files }}
     user.{{ $model.name }} {{ $role }} model-{{ $i }}-{{ $role }}.sha256
     {{- end }}
     {{- end }}
