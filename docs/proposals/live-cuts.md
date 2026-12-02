@@ -54,7 +54,7 @@ End-to-end on the CPU, on every distribution, on each streaming route:
 7. **Lemonade killed:** deleting its pod with no grace period ends the stream with `engine_stream_truncated`.
 8. **An answer that isn't streamed,** revoked while it's generated, gets 403 `access_revoked`.
 
-After it merges, a measurement on the GPU: time from a revocation to the stream's end, tokens generated after a cut, a revoked key's refusal time, and time from `l8s session create` to the key's first use, with 200 samples per route in each of 5 blocks (1,000 per route), reporting p50, p99, and the maximum.
+After it merges, a measurement on the GPU: time from a revocation to the stream's end, tokens generated after a cut, a revoked key's refusal time, and time from `l8s key create` to the key's first use, with 200 samples per route in each of 5 blocks (1,000 per route), reporting p50, p99, and the maximum.
 
 ## The evidence
 
