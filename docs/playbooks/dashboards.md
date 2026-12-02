@@ -54,16 +54,16 @@ The gateway's metrics count requests and tokens by route, tags, outcome, and eng
 
 Set `metrics.namespace` to your Prometheus's namespace, and `metrics.prometheusLabels` to its pods' labels, if they aren't `app.kubernetes.io/name: prometheus`. The PodMonitor and the alert's PrometheusRule need the Prometheus Operator, and carry the labels in `metrics.podMonitor.labels` for its selectors; without it, scrape port 13310 of the gateway's pod at `/metrics`. The host graphs need node-exporter with `--collector.drm`, and read the node's name from the `instance` label, as the relabeling in [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) sets it.
 
-The dashboard's ConfigMap, `lemonade-dashboard`, goes in `metrics.namespace` too, so put your Perses there. Mount the ConfigMap in one of its provisioning folders, as [perses.yaml](../../deploy/monitoring/perses.yaml) does, or let the Perses chart's sidecar find it by its label, `perses.dev/resource: "true"`.
+The dashboard's ConfigMap, `<release>-dashboard`, goes in `metrics.namespace` too, so put your Perses there. Mount the ConfigMap in one of its provisioning folders, as [perses.yaml](../../deploy/monitoring/perses.yaml) does for a release named `lemonade`, or let the Perses chart's sidecar find it by its label, `perses.dev/resource: "true"`.
 
 Lemonade serves metrics of its own, such as llama.cpp's for each model, which [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics) shows how to collect.
 
 ## Remove it
 
-Turn the monitor, its alert, and the dashboard off before you remove the Prometheus Operator, whose CRDs they need:
+Turn the monitor, its alert, and the dashboard off, and close the gateway's metrics to the namespace, before you remove the Prometheus Operator, whose CRDs they need:
 
 ```bash
-helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set metrics.gatewayPodMonitor=false --set metrics.dashboard=false
+helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set metrics.gatewayPodMonitor=false --set metrics.dashboard=false --set metrics.namespace=
 helm -n monitoring uninstall perses kube-prometheus-stack
 kubectl delete namespace monitoring
 ```
