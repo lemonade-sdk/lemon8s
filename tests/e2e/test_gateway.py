@@ -95,6 +95,24 @@ def kubectl(*args: str) -> str:
     ).stdout
 
 
+def gateway_setting(name: str) -> str:
+    """A setting the chart gives the gateway in its environment.
+
+    Args:
+        name: The variable's name, such as `LEMON8S_IDLE_TIMEOUT_SECONDS`.
+
+    Returns:
+        Its value.
+    """
+    return kubectl(
+        "get",
+        "deploy/lemonade-gateway",
+        "-o",
+        "jsonpath={.spec.template.spec.containers[0].env"
+        f'[?(@.name=="{name}")].value}}',
+    )
+
+
 def granted_deployment(label: str) -> str:
     """The deployment of the gateway's latest grant to a session at `label`, from control's audit."""
     grants = []
@@ -381,13 +399,7 @@ def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, k
 def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = kubectl(
-        "get",
-        "deploy/lemonade-gateway",
-        "-o",
-        "jsonpath={.spec.template.spec.containers[0].env"
-        '[?(@.name=="LEMON8S_IDLE_TIMEOUT_SECONDS")].value}',
-    )
+    idle = gateway_setting("LEMON8S_IDLE_TIMEOUT_SECONDS")
     long_prompt = "The quick brown fox jumps over the lazy dog. " * 700
     body = {
         "model": model,
@@ -401,18 +413,44 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     assert first_content - started > float(idle), (first_content - started, idle)
 
 
+def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
+    gateway, model, keys
+):
+    idle = gateway_setting("LEMON8S_IDLE_TIMEOUT_SECONDS")
+    filler = "The quick brown fox jumps over the lazy dog. " * 700
+    body = {
+        "model": model,
+        "max_tokens": 4,
+        "stream": True,
+        "messages": [
+            {
+                "role": "user",
+                "content": f"{os.urandom(8).hex()} {filler}Say yes. /no_think",
+            }
+        ],
+    }
+    request = gateway.request("/v1/messages", body, key=keys["finance"])
+    started = time.monotonic()
+    first_event = None
+    events = []
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        for line in answer:
+            if not line.startswith(b"data: "):
+                continue
+            events.append(json.loads(line.removeprefix(b"data: "))["type"])
+            if first_event is None and events[-1] != "ping":
+                first_event = time.monotonic()
+    assert "ping" in events, events
+    assert events[-1] == "message_stop", events
+    assert first_event - started > float(idle), (first_event - started, idle)
+
+
 def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
     gateway, model, keys
 ):
-    parallel = int(
-        kubectl(
-            "get",
-            "deploy/lemonade-gateway",
-            "-o",
-            "jsonpath={.spec.template.spec.containers[0].env"
-            '[?(@.name=="LEMON8S_ENGINE_PARALLEL")].value}',
-        )
-    )
+    parallel = int(gateway_setting("LEMON8S_ENGINE_PARALLEL"))
     bodies = [
         {
             "model": model,

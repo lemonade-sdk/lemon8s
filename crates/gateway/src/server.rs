@@ -40,6 +40,13 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Lemonade sends the headers of an answer that isn't streamed only once it's done.
 const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a Messages API stream may go without a byte from its engine, unless the idle timeout
+/// is longer: Lemonade's converter drops its own heartbeats there, so a prefill sends nothing at
+/// all. As long as an answer that isn't streamed gets.
+const MESSAGES_SILENCE: Duration = HEADERS_TIMEOUT;
+/// How often a Messages API stream gets a ping while its engine is silent between events.
+const PING_EVERY: Duration = Duration::from_secs(1);
+const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Requests that may wait for an engine, beyond those it works on, until P5c's queue.
 const ENGINE_WAITING: usize = 32;
 
@@ -484,7 +491,12 @@ impl Gateway {
                     );
                 }
             });
-            Response::new(Tracked::new(incoming, end, self.idle_timeout).boxed())
+            let (silence, pings) = if route == Route::Messages {
+                (self.idle_timeout.max(MESSAGES_SILENCE), true)
+            } else {
+                (self.idle_timeout, false)
+            };
+            Response::new(Tracked::new(incoming, end, silence, pings).boxed())
         } else {
             let answer = tokio::time::timeout(
                 self.idle_timeout,
@@ -563,22 +575,25 @@ impl Events {
 
 /// An engine's streamed answer, passed through frame by frame. `end` learns, once, whether it
 /// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
-/// `idle_timeout` of silence, or if the client went away first.
+/// `idle_timeout` of silence, or if the client went away first. With `ping`, a ping event goes out
+/// each `PING_EVERY` the engine is silent between events, though not as the engine's output.
 struct Tracked<B> {
     inner: B,
     end: Option<End>,
     idle_timeout: Duration,
     idle: Pin<Box<Sleep>>,
+    ping: Option<Pin<Box<Sleep>>>,
     events: Events,
 }
 
 impl<B> Tracked<B> {
-    fn new(inner: B, end: End, idle_timeout: Duration) -> Self {
+    fn new(inner: B, end: End, idle_timeout: Duration, pings: bool) -> Self {
         Self {
             inner,
             end: Some(end),
             idle_timeout,
             idle: Box::pin(tokio::time::sleep(idle_timeout)),
+            ping: pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY))),
             events: Events::default(),
         }
     }
@@ -620,6 +635,9 @@ where
                     let deadline = Instant::now() + self.idle_timeout;
                     self.idle.as_mut().reset(deadline);
                 }
+                if let Some(ping) = self.ping.as_mut() {
+                    ping.as_mut().reset(Instant::now() + PING_EVERY);
+                }
                 Poll::Ready(Some(Ok(frame)))
             }
             Poll::Ready(Some(Err(error))) => {
@@ -630,6 +648,18 @@ where
                 if self.end.is_some() && self.idle.as_mut().poll(cx).is_ready() {
                     self.finish(false);
                     return Poll::Ready(Some(Err("the engine went silent".into())));
+                }
+                let this = &mut *self;
+                if this.end.is_some()
+                    && let Some(ping) = this.ping.as_mut()
+                    && ping.as_mut().poll(cx).is_ready()
+                {
+                    ping.as_mut().reset(Instant::now() + PING_EVERY);
+                    // Polled once more, so the next ping wakes this body.
+                    _ = ping.as_mut().poll(cx);
+                    if this.events.line.is_empty() && this.events.event.is_none() {
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
+                    }
                 }
                 Poll::Pending
             }
@@ -690,6 +720,7 @@ mod tests {
             inner,
             Box::new(move |whole| seen.lock().unwrap().push(whole)),
             IDLE,
+            false,
         );
         (body, ends)
     }
@@ -1363,6 +1394,69 @@ data: {"type":"message_start","message":{"content":[]}}
         let (mut body, ends) = tracked(StreamBody::new(frames));
         assert!(matches!(body.frame().await, Some(Err(_))));
         drop(body);
+        assert_eq!(*ends.lock().unwrap(), [false]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_messages_stream_gets_pings_while_its_engine_is_silent_between_events() {
+        let start = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n";
+        let frames = stream::once(async move {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            Ok::<_, Infallible>(Frame::data(Bytes::from(start)))
+        })
+        .chain(stream::iter([Ok(Frame::data(Bytes::from_static(
+            b"event: content_block_delta\n",
+        )))]))
+        .chain(stream::once(async {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            Ok(Frame::data(Bytes::from_static(
+                b"data: {}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            )))
+        }));
+        let ends = Arc::new(StdMutex::new(Vec::new()));
+        let seen = Arc::clone(&ends);
+        let mut body = Tracked::new(
+            StreamBody::new(Box::pin(frames)),
+            Box::new(move |whole| seen.lock().unwrap().push(whole)),
+            IDLE,
+            true,
+        );
+        let mut received = Vec::new();
+        while let Some(frame) = body.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            received.push(if data.as_ref() == PING {
+                "ping"
+            } else {
+                "engine"
+            });
+        }
+        assert_eq!(
+            received,
+            ["ping", "ping", "ping", "engine", "engine", "engine"],
+            "pings while silent before the first event, and none inside one"
+        );
+        assert_eq!(*ends.lock().unwrap(), [true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_messages_stream_ends_as_not_whole_after_its_silence_bound_despite_pings() {
+        let ends = Arc::new(StdMutex::new(Vec::new()));
+        let seen = Arc::clone(&ends);
+        let frames = stream::pending::<Result<Frame<Bytes>, Infallible>>();
+        let mut body = Tracked::new(
+            StreamBody::new(frames),
+            Box::new(move |whole| seen.lock().unwrap().push(whole)),
+            Duration::from_secs(5),
+            true,
+        );
+        let started = Instant::now();
+        let mut pings = 0;
+        while let Some(Ok(frame)) = body.frame().await {
+            assert_eq!(frame.into_data().unwrap().as_ref(), PING);
+            pings += 1;
+        }
+        assert_eq!(pings, 4);
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
         assert_eq!(*ends.lock().unwrap(), [false]);
     }
 

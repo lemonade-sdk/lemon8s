@@ -55,8 +55,10 @@ gateway:
     limits:
       cpu: "1"
       memory: 1Gi
-  # How long a streamed answer may be silent before it ends as cut off. Lemonade sends a comment
-  # every second while it works, prefill included.
+  # How long a streamed answer may be silent before it ends as cut off. On /v1/chat/completions
+  # and /v1/responses, Lemonade sends a comment every second while it works, prefill included. On
+  # /v1/messages it sends nothing until prefill ends, so the gateway sends pings itself, and ends
+  # a stream as cut off after 10 minutes of silence, or this long if it's longer.
   idleTimeoutSeconds: 60
   # Connections one address may hold at once, of the gateway's 512, before any key is checked.
   # With a LoadBalancer that rewrites clients' addresses, every client shares one; set the Service's
