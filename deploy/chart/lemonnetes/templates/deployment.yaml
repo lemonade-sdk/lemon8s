@@ -80,7 +80,7 @@ spec:
             - -c
             - |
               set -eu
-              {{- /* No core dump, of Lemonade or an engine it starts, holds a prompt. */}}
+              {{- /* No core file of Lemonade or its engines, unless the host pipes cores to a handler that ignores the limit. */}}
               ulimit -c 0
               scope=/proc/sys/kernel/yama/ptrace_scope
               if [ ! -e "$scope" ]; then
