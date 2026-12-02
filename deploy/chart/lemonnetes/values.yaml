@@ -106,7 +106,7 @@ devices:
 # `getent group render | cut -d: -f3`. Use an empty list if they need none.
 deviceGroups: null
 
-# The gateway's Service: HTTPS on this port. LoadBalancer reaches it from other machines.
+# The gateway's Service: HTTPS on this port. LoadBalancer reaches it from other computers.
 service:
   port: 13308
   type: LoadBalancer
