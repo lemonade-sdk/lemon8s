@@ -593,8 +593,8 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     status, refused, _ = gateway.call(
         "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
     )
-    assert status == 400, refused
-    assert refused["error"]["code"] == "operator_field", refused
+    assert status == 400, refused.get("error")
+    assert refused["error"]["code"] == "operator_field", refused["error"]
     hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
     leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
     assert not leaked, leaked
@@ -604,10 +604,16 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     metrics = gateway_metrics()
     people = kubectl("get", "users.l8s.io", "-o", "jsonpath={.items[*].metadata.name}")
     assert people, "no Users to look for"
-    words = set(metrics.replace('"', " ").replace(",", " ").replace("=", " ").split())
-    leaked = masked(metrics, hidden) + sorted(words & set(people.split()))
+    leaked = masked(metrics, hidden) + [
+        f"line {number}: a User's name"
+        for number, line in enumerate(metrics.splitlines(), start=1)
+        if set(line.replace('"', " ").replace(",", " ").replace("=", " ").split())
+        & set(people.split())
+    ]
     assert not leaked, leaked
-    assert 'route="messages",tags="finance",outcome="ok"' in metrics, metrics
+    assert 'route="messages",tags="finance",outcome="ok"' in metrics, (
+        "/metrics counts no Messages API request at finance that ended ok"
+    )
 
 
 @pytest.mark.parametrize(
