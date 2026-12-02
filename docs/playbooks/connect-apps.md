@@ -58,3 +58,28 @@ kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}' | base64 -d |
 helm -n open-webui uninstall open-webui
 kubectl delete namespace open-webui
 ```
+
+## Continue
+
+[Continue](https://github.com/continuedev/continue) is a coding assistant for VS Code and JetBrains. Checked with Continue 2.1.0 in VS Code 1.105.1, through `kubectl -n lemonade port-forward svc/lemonade 13308`.
+
+Add the model to Continue's configuration file, `~/.continue/config.yaml`, or `%USERPROFILE%\.continue\config.yaml` on Windows, which Continue opens from its settings. A new file looks like this, with the key in place of `<the key>` and the full path to your `l8s-ca.pem`, such as `C:/Users/ana/l8s-ca.pem` on Windows:
+
+```yaml
+name: Lemonnetes
+version: 1.0.0
+schema: v1
+models:
+  - name: Qwen3-0.6B
+    provider: openai
+    model: Qwen3-0.6B
+    apiBase: https://localhost:13308/v1
+    apiKey: <the key>
+    roles: [chat, edit, apply]
+    requestOptions:
+      caBundlePath: /home/ana/l8s-ca.pem
+```
+
+The file holds the key, so only you should read it. `caBundlePath` adds `l8s-ca.pem` to the public CAs for this model's requests only; Continue's other models and connections don't trust it. Without it, the chat fails with "Connection error.", since Continue can't verify the gateway's certificate.
+
+Chat, and edits and applies, which use chat, work through the gateway's `/v1/chat/completions`. Autocomplete and codebase indexing don't yet: they need `/v1/completions` and embeddings, which the gateway doesn't serve ([More routes](../../ROADMAP.md#more-routes)).
