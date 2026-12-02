@@ -490,9 +490,13 @@ jobs:
             grep -qxF "$line" "$script" ||
               { echo "::error::Try it no longer has '$line' for this job to replace; update the job with it"; exit 1; }
           done
+          forward="first run \`.\\l8s.exe forward\` in a second PowerShell window"
+          grep -qF "$forward" README.md ||
+            { echo "::error::Try it no longer says '$forward', which this job does in the background; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/windows/gateway.tar"
           nerdctl --namespace k8s.io tag l8s-gateway:ci l8s-gateway:dev
           cp "$RUNNER_TEMP/windows/l8s.exe" .
+          ./l8s.exe forward >"$RUNNER_TEMP/forward.log" 2>&1 &
           {
             echo "\$ErrorActionPreference = 'Stop'; \$PSNativeCommandUseErrorActionPreference = \$true"
             grep -vxF "${replaced[@]/#/-e}" "$script"

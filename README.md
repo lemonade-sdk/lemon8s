@@ -55,7 +55,7 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://docs.rancher
 
    `l8s logs download -f` shows the download's progress, and `l8s status` shows what isn't ready, and why.
 
-3. Give a person, here `ana`, a key, and connect an app with the gateway's URL, the key, and the certificate to trust, which `l8s env` sets. On Linux, the gateway serves at the host's address; on Windows, at `localhost`, through `l8s forward`. The first request loads the model, so it takes longer:
+3. Give a person, here `ana`, a key, and connect an app with the gateway's URL, the key, and the certificate to trust, which `l8s env` sets. On Linux, the gateway serves at the host's address. On Windows, first run `.\l8s.exe forward` in a second PowerShell window, in the same folder: it serves the gateway at `localhost` until you press Ctrl+C or close the window. The first request loads the model, so it takes longer:
 
    ```bash
    ./l8s user add ana
@@ -66,7 +66,6 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://docs.rancher
    ```
 
    ```powershell
-   Start-Process .\l8s.exe -ArgumentList forward -WindowStyle Hidden
    .\l8s.exe user add ana
    $env:L8S_KEY = .\l8s.exe key create --user ana
    .\l8s.exe env | Invoke-Expression
