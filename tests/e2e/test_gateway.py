@@ -13,7 +13,7 @@ import fastjsonschema
 import pytest
 from conftest import Lemonade, kubectl
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonetes"
+CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
 validate_label = fastjsonschema.compile(
     json.loads((CHART / "label.schema.json").read_text())
@@ -81,7 +81,7 @@ def gateway_setting(name: str) -> str:
     """A setting the chart gives the gateway in its environment.
 
     Args:
-        name: The variable's name, such as `LEMON3S_IDLE_TIMEOUT_SECONDS`.
+        name: The variable's name, such as `L8S_IDLE_TIMEOUT_SECONDS`.
 
     Returns:
         Its value.
@@ -103,18 +103,15 @@ def granted_deployment(label: str) -> str:
             fields = json.loads(line).get("fields", {})
         except json.JSONDecodeError:
             continue
-        if (
-            fields.get("lemon3s.action") == "granted"
-            and fields.get("lemon3s.label") == label
-        ):
-            grants.append(fields.get("lemon3s.deployment"))
+        if fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label:
+            grants.append(fields.get("l8s.deployment"))
     assert grants, f"no grant at label {label} in the gateway's audit"
     return grants[-1]
 
 
 def label(headers: dict | email.message.Message) -> dict:
     """The answer's label header, checked against the chart's schema."""
-    value = json.loads(headers["lemon3s-label"])
+    value = json.loads(headers["l8s-label"])
     validate_label(value)
     return value
 
@@ -398,7 +395,7 @@ def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, k
 def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("LEMON3S_IDLE_TIMEOUT_SECONDS")
+    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
     long_prompt = "The quick brown fox jumps over the lazy dog. " * 700
     body = {
         "model": model,
@@ -415,7 +412,7 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
 def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     gateway, model, keys
 ):
-    idle = gateway_setting("LEMON3S_IDLE_TIMEOUT_SECONDS")
+    idle = gateway_setting("L8S_IDLE_TIMEOUT_SECONDS")
     filler = "The quick brown fox jumps over the lazy dog. " * 700
     body = {
         "model": model,
@@ -449,7 +446,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
 def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
     gateway, model, keys
 ):
-    parallel = int(gateway_setting("LEMON3S_ENGINE_PARALLEL"))
+    parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
     bodies = [
         {
             "model": model,
@@ -550,18 +547,18 @@ def test_the_gateway_is_live_without_a_key(gateway):
     with urllib.request.urlopen(request, timeout=60, context=gateway.context) as answer:
         assert answer.status == 200
         assert answer.read() == b"ok"
-        assert "lemon3s-label" not in answer.headers
+        assert "l8s-label" not in answer.headers
 
 
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
 def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
-    key = {"unknown": "l3s-" + "0" * 64}.get(which, keys.get(which))
+    key = {"unknown": "l8s-" + "0" * 64}.get(which, keys.get(which))
     status, body, headers = gateway.call(
         "/v1/models", key=key, authorized=which != "missing"
     )
     assert status == 401, body
     assert body["error"]["code"] == "invalid_api_key", body
-    assert "lemon3s-label" not in headers, headers
+    assert "l8s-label" not in headers, headers
 
 
 def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(

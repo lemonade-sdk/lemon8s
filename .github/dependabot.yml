@@ -33,7 +33,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: docker
-    directory: /deploy/chart/lemonetes
+    directory: /deploy/chart/lemonnetes
     schedule:
       interval: weekly
     cooldown:

@@ -1,4 +1,4 @@
-//! Lemonetes's gateway: HTTPS on one port, a key per person checked by control in this process,
+//! Lemonnetes's gateway: HTTPS on one port, a key per person checked by control in this process,
 //! and each request sent only to the engine that serves exactly its session's label.
 
 #![cfg_attr(
@@ -43,9 +43,9 @@ use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
 use crate::server::Gateway;
 use crate::sources::Sources;
 
-const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13303);
-const CERTIFICATE: &str = "/etc/lemon3s/tls/tls.crt";
-const KEY: &str = "/etc/lemon3s/tls/tls.key";
+const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
+const CERTIFICATE: &str = "/etc/l8s/tls/tls.crt";
+const KEY: &str = "/etc/l8s/tls/tls.key";
 /// Lemonade's port, which the chart's engine Service exposes.
 const LEMONADE_PORT: u16 = 13305;
 const MAX_CONNECTIONS: usize = 512;
@@ -122,13 +122,10 @@ where
 
 async fn run() -> Result<(), String> {
     let lemonade_key: String = setting("LEMONADE_API_KEY", None)?;
-    let max_days: u64 = setting("LEMON3S_MAX_SESSION_DAYS", None)?;
-    let idle_seconds: u64 = setting("LEMON3S_IDLE_TIMEOUT_SECONDS", Some(IDLE_TIMEOUT_SECONDS))?;
-    let per_source: usize = setting(
-        "LEMON3S_CONNECTIONS_PER_SOURCE",
-        Some(CONNECTIONS_PER_SOURCE),
-    )?;
-    let engine_parallel: usize = setting("LEMON3S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?;
+    let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
+    let idle_seconds: u64 = setting("L8S_IDLE_TIMEOUT_SECONDS", Some(IDLE_TIMEOUT_SECONDS))?;
+    let per_source: usize = setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?;
+    let engine_parallel: usize = setting("L8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?;
     let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;

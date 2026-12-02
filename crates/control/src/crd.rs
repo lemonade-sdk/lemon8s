@@ -1,4 +1,4 @@
-//! The operator's configuration as Kubernetes custom resources (`lemon3s.io/v1alpha1`), applied
+//! The operator's configuration as Kubernetes custom resources (`l8s.io/v1alpha1`), applied
 //! with Helm or kubectl and watched by control, and the sessions that hold people's keys. The API
 //! server enforces their shape and transition rules (`OpenAPI` patterns and CEL).
 
@@ -23,11 +23,11 @@ pub struct Tags(#[schemars(length(max = 64))] pub Vec<Name>);
 /// it, and a `User` created again under the same name is someone new, with no keys.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
-    group = "lemon3s.io",
+    group = "l8s.io",
     version = "v1alpha1",
     kind = "User",
     namespaced,
-    shortname = "l3suser",
+    shortname = "l8suser",
     printcolumn = r#"{"name":"Clearance","type":"string","jsonPath":".spec.clearance"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
@@ -41,7 +41,7 @@ pub struct UserSpec {
 /// One conversation's key, named by the key's SHA-256 in lowercase hex and owned by its `User`.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
-    group = "lemon3s.io",
+    group = "l8s.io",
     version = "v1alpha1",
     kind = "Session",
     namespaced,
@@ -66,7 +66,7 @@ pub struct SessionSpec {
 /// `metadata.name`.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
-    group = "lemon3s.io",
+    group = "l8s.io",
     version = "v1alpha1",
     kind = "ModelDeployment",
     namespaced,
@@ -113,11 +113,11 @@ pub struct ServiceRef {
 /// checkpoints pass through to Lemonade untouched, whatever engine the recipe names.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
-    group = "lemon3s.io",
+    group = "l8s.io",
     version = "v1alpha1",
     kind = "Model",
     namespaced,
-    shortname = "l3smodel",
+    shortname = "l8smodel",
     printcolumn = r#"{"name":"Served as","type":"string","jsonPath":".spec.name"}"#,
     printcolumn = r#"{"name":"Recipe","type":"string","jsonPath":".spec.recipe"}"#,
     printcolumn = r#"{"name":"Approved","type":"string","jsonPath":".spec.approvedFor"}"#,
@@ -245,7 +245,7 @@ pub struct ResourceStatus {
     pub conditions: Vec<Condition>,
 }
 
-/// Every Lemonetes custom resource definition.
+/// Every Lemonnetes custom resource definition.
 pub fn definitions() -> Vec<CustomResourceDefinition> {
     vec![
         User::crd(),

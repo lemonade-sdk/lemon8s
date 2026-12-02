@@ -11,7 +11,7 @@ import time
 import pytest
 from conftest import kubectl
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonetes"
+CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
 FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
@@ -85,7 +85,7 @@ def started_after_download() -> None:
     done = datetime.datetime.fromisoformat(job["status"]["completionTime"])
     assert created >= done, (created, done)
     waited = kubectl("logs", pod["metadata"]["name"], "-c", "download")
-    assert "lemon3s: waiting for revision" in waited, waited
+    assert "l8s: waiting for revision" in waited, waited
 
 
 @pytest.fixture
@@ -134,7 +134,7 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped(tmp_path, decl
         assert failed == "PodFailurePolicy", failed
         log = kubectl("logs", "job/lemonade-download")
         assert f"{next(iter(pinned))}: FAILED" in log, log
-        assert f"lemon3s: user.{declared[0]['name']} differs from its pins" in log, log
+        assert f"l8s: user.{declared[0]['name']} differs from its pins" in log, log
         replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
         assert replicas == "0", replicas
         assert kubectl("get", "pods", "-l", LEMONADE, "-o", "name") == ""
@@ -179,7 +179,7 @@ def test_a_file_changed_after_the_download_keeps_lemonade_from_starting(declared
         ]
         assert "running" not in pod["status"]["containerStatuses"][0]["state"], pod
         # The init container keeps retrying, and its log is the latest run's, so read one that has ended.
-        differs = f"lemon3s: user.{name} differs from its pins"
+        differs = f"l8s: user.{name} differs from its pins"
         deadline = time.monotonic() + 120
         while True:
             log = subprocess.run(
