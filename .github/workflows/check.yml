@@ -626,6 +626,10 @@ jobs:
           # K3s's built-in ServiceLB serves the gateway at its node's address.
           load-balancer: "true"
 
+      - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's, its engine on one of the hosts
+        timeout-minutes: 20
+        run: bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
+
       - name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
