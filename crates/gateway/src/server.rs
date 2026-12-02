@@ -20,8 +20,11 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
+#[cfg(not(all(test, feature = "shuttle")))]
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+#[cfg(all(test, feature = "shuttle"))]
+use shuttle_parking_lot::Mutex;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, Sleep};
 
@@ -845,7 +848,10 @@ impl<B> Drop for Tracked<B> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "shuttle"))]
+mod schedules;
+
+#[cfg(all(test, not(feature = "shuttle")))]
 mod tests {
     use std::collections::BTreeMap;
     use std::io;
