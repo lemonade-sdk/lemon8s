@@ -113,6 +113,54 @@ spec:
                 spec:
                   query: node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes
                   seriesNameFormat: "{{instance}}"
+    temperature:
+      kind: Panel
+      spec:
+        display:
+          name: CPU and GPU temperature
+          description: "The hottest sensor of each host's CPU and AMD GPU, from node-exporter's hwmon collector. Empty on a host that reports none."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (instance, chip_name) (node_hwmon_temp_celsius * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~"k10temp|zenpower|coretemp|amdgpu"})'
+                  seriesNameFormat: "{{instance}} {{chip_name}} °C"
+    power:
+      kind: Panel
+      spec:
+        display:
+          name: Power
+          description: "Power each host's sensors report, from node-exporter's hwmon collector: an AMD GPU's, which on an APU, such as a Strix Halo, is the whole chip's. Empty on a host that reports none."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names)'
+                  seriesNameFormat: "{{instance}} {{chip_name}} W"
     tokens:
       kind: Panel
       spec:
@@ -414,6 +462,18 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/memory"
+          - x: 0
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/temperature"
+          - x: 12
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/power"
     - kind: Grid
       spec:
         display:

@@ -8,3 +8,11 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $value }} of the Users in {{ $labels.namespace }} were deleted within the last hour, more than remain."
+      # Within 30 days of the end of the certificate the gateway serves. For an hour first, so cert-manager's renewal, 30 days before the end by default, doesn't raise it. Without cert-manager, a helm upgrade makes a new one.
+      - alert: L8sCertificateExpiring
+        expr: min by (namespace) (l8s_gateway_certificate_expiration_timestamp_seconds) - time() < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway's certificate in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }}."

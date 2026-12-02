@@ -76,6 +76,7 @@ pub struct Metrics {
     /// Control's counts, with no labels, and none while control can't decide.
     users: Family<[(&'static str, &'static str); 0], Gauge>,
     sessions: Family<[(&'static str, &'static str); 0], Gauge>,
+    certificate_expires: Family<[(&'static str, &'static str); 0], Gauge>,
 }
 
 impl Default for Metrics {
@@ -91,6 +92,7 @@ impl Default for Metrics {
         }
         let users = Family::default();
         let sessions = Family::default();
+        let certificate_expires = Family::default();
         let mut root = Registry::default();
         root.register("l8s_users", "Users control knows", users.clone());
         root.register(
@@ -120,6 +122,12 @@ impl Default for Metrics {
             "Requests each engine is running, and those waiting for it",
             engine_requests.clone(),
         );
+        registry.register_with_unit(
+            "certificate_expiration_timestamp",
+            "When the certificate the gateway serves expires, in seconds since the Unix epoch",
+            Unit::Seconds,
+            certificate_expires.clone(),
+        );
         Self {
             registry: root,
             requests,
@@ -128,6 +136,7 @@ impl Default for Metrics {
             engine_requests,
             users,
             sessions,
+            certificate_expires,
         }
     }
 }
@@ -163,19 +172,32 @@ impl Metrics {
             .observe(after.as_secs_f64());
     }
 
-    /// The metrics as Prometheus reads them, with `engines` and control's `users` and `sessions`.
-    /// An engine's series start at zero, so a rate counts its first requests too.
+    /// The metrics as Prometheus reads them, with `engines`, control's `users` and `sessions`, and
+    /// when the served certificate expires. An engine's series start at zero, so a rate counts its
+    /// first requests too.
     pub fn encode(
         &self,
         engines: &[EngineLoad],
         users: Option<usize>,
         sessions: Option<usize>,
+        certificate_expires: Option<u64>,
     ) -> String {
-        for (family, count) in [(&self.users, users), (&self.sessions, sessions)] {
-            if let Some(count) = count {
-                family
-                    .get_or_create(&[])
-                    .set(i64::try_from(count).unwrap_or(i64::MAX));
+        for (family, value) in [
+            (
+                &self.users,
+                users.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+            ),
+            (
+                &self.sessions,
+                sessions.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+            ),
+            (
+                &self.certificate_expires,
+                certificate_expires.map(|at| i64::try_from(at).unwrap_or(i64::MAX)),
+            ),
+        ] {
+            if let Some(value) = value {
+                family.get_or_create(&[]).set(value);
             } else {
                 family.clear();
             }

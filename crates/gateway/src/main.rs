@@ -154,7 +154,7 @@ async fn run() -> Result<(), String> {
         Duration::from_secs(idle_seconds),
         engine_parallel,
     ));
-    tokio::spawn(certificate.watch());
+    tokio::spawn(certificate.clone().watch());
     let listener = TcpListener::bind(LISTEN)
         .await
         .map_err(|e| format!("{LISTEN}: {e}"))?;
@@ -170,7 +170,8 @@ async fn run() -> Result<(), String> {
     let scraped = gateway.clone();
     tokio::spawn(serve_plain(metrics, move |request| {
         let scraped = scraped.clone();
-        async move { scraped.metrics(&request).await }
+        let expires = certificate.expires();
+        async move { scraped.metrics(&request, expires).await }
     }));
     tracing::info!(listen = %LISTEN, health = %HEALTH, metrics = %METRICS, "serving");
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;

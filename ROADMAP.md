@@ -63,7 +63,7 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 
 ### GPU regression tests and alerts
 
-- **What it is:** a nightly GPU regression job on a dedicated Strix Halo, compared with main's last good build, with leak and spill checks, alarming at the larger of 3% and twice the noise floor's coefficient of variation; a GPU check on each pull request; and alerts for GPU memory, certificates, and version skew.
+- **What it is:** a nightly GPU regression job on a dedicated Strix Halo, compared with main's last good build, with leak and spill checks, alarming at the larger of 3% and twice the noise floor's coefficient of variation; a GPU check on each pull request; and alerts for GPU memory and version skew.
 - **Why:** CI runs on the CPU, so it can't catch a regression on the GPU.
 - **Evidence:** on a Strix Halo, the engine alone varied between fresh starts by a coefficient of variation of 0.05–0.54% in decode ([findings](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
 - **Brought in by:** a GPU regression that CI missed, or a team adopting a monitoring stack.

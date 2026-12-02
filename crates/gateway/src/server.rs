@@ -204,8 +204,13 @@ impl Gateway {
     }
 
     /// The answer on the metrics port, with no key: the gateway's own metrics at `GET /metrics`,
-    /// Lemonade's at `GET /metrics/lemonade`, and nothing else.
-    pub async fn metrics<B>(&self, request: &Request<B>) -> Response<Body> {
+    /// with when its served certificate `certificate_expires`, Lemonade's at
+    /// `GET /metrics/lemonade`, and nothing else.
+    pub async fn metrics<B>(
+        &self,
+        request: &Request<B>,
+        certificate_expires: Option<u64>,
+    ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/metrics") => {}
             (&Method::GET, "/metrics/lemonade") => return self.lemonade_metrics().await,
@@ -236,9 +241,12 @@ impl Gateway {
                 waiting: *waiting,
             })
             .collect();
-        let text = self
-            .metrics
-            .encode(&engines, self.control.users(), self.control.sessions());
+        let text = self.metrics.encode(
+            &engines,
+            self.control.users(),
+            self.control.sessions(),
+            certificate_expires,
+        );
         full(
             StatusCode::OK,
             "application/openmetrics-text; version=1.0.0; charset=utf-8",
@@ -1388,6 +1396,7 @@ mod tests {
                     &Request::get("/metrics")
                         .body(Empty::<Bytes>::new())
                         .unwrap(),
+                    None,
                 )
                 .await;
             let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -1482,6 +1491,7 @@ mod tests {
                 &Request::get("/metrics")
                     .body(Empty::<Bytes>::new())
                     .unwrap(),
+                Some(4_949_673_406),
             )
             .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1500,6 +1510,7 @@ mod tests {
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
             "l8s_users 1",
             "l8s_sessions 1",
+            "l8s_gateway_certificate_expiration_timestamp_seconds 4949673406",
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
         }
@@ -1533,7 +1544,7 @@ mod tests {
         ] {
             let request = request.body(Empty::<Bytes>::new()).unwrap();
             assert_eq!(
-                gateway.metrics(&request).await.status(),
+                gateway.metrics(&request, None).await.status(),
                 status,
                 "{request:?}"
             );
@@ -1570,7 +1581,7 @@ mod tests {
                 .body(Empty::<Bytes>::new())
                 .unwrap()
         };
-        let response = gateway.metrics(&scrape()).await;
+        let response = gateway.metrics(&scrape(), None).await;
         let request = served.await.unwrap();
         assert!(
             request.starts_with("get /metrics http/1.1\r\n"),
@@ -1603,14 +1614,15 @@ mod tests {
             assert!(!text.contains(secret), "{secret}\n{text}");
         }
         assert_eq!(
-            gateway.metrics(&scrape()).await.status(),
+            gateway.metrics(&scrape(), None).await.status(),
             StatusCode::BAD_GATEWAY,
             "with no Lemonade answering"
         );
     }
 
     #[tokio::test]
-    async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide() {
+    async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide_and_an_unknown_expiry_always()
+     {
         for (control, users) in [(unlisted(), false), (control().0, true)] {
             let gateway = Gateway::new(
                 control,
@@ -1625,6 +1637,7 @@ mod tests {
                     &Request::get("/metrics")
                         .body(Empty::<Bytes>::new())
                         .unwrap(),
+                    None,
                 )
                 .await;
             let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -1633,6 +1646,10 @@ mod tests {
                 assert_eq!(text.lines().any(|line| line == sample), users, "{text}");
             }
             assert_eq!(text.contains("l8s_users "), users, "{text}");
+            assert!(
+                !text.contains("l8s_gateway_certificate_expiration_timestamp_seconds "),
+                "{text}"
+            );
         }
     }
 
