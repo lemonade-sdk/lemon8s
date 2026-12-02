@@ -289,7 +289,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
 {{- if .Values.models }}
-{{- $_ := set $files "download.json" (printf "%s\n" ($defaults | toPrettyJson)) }}
+{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
 {{- end }}
 {{- $pinned := list }}
 {{- range $i, $model := .Values.models }}
@@ -354,4 +354,33 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
 {{- end }}
 {{- toJson $files }}
+{{- end }}
+
+{{- /* Lemonade's saved settings override its defaults, so a saved offline is dropped before Lemonade
+starts, leaving each process the one its defaults file sets. A file that isn't a JSON object stays
+for Lemonade, which sets it aside and starts from its defaults. */}}
+{{- define "lemon8s.offline" -}}
+config=$HOME/.config/lemonade/config.json
+[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete $c->{offline}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+{{- end }}
+
+{{- /* Checks each llama.cpp role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against
+its pins: in the download Job, and in Lemonade's pod before Lemonade starts. */}}
+{{- define "lemon8s.checkPins" -}}
+while read -r id role pins; do
+  listed=$(curl -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+    grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+  root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+  found=$(printf '%s\n' "$listed" | sed "s|^$root/||" | sort)
+  pinned=$(sed 's/^[0-9a-f]*  //' "/etc/lemonade/$pins" | sort)
+  [ -n "$root" ] && [ "$found" = "$pinned" ] || {
+    echo "lemon8s: $id's $role files are" $found "but its pins list" $pinned
+    exit 2
+  }
+  cd "$root"
+  sha256sum --strict --quiet -c "/etc/lemonade/$pins" || {
+    echo "lemon8s: $id differs from its pins. Check them; to download it again, remove it from models, upgrade, run kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }} -- lemonade delete $id, and add it back."
+    exit 2
+  }
+done < /etc/lemonade/models.txt
 {{- end }}

@@ -3,7 +3,7 @@ description: Install lemon8s with no devices and Lemonade's CPU backend, then ru
 
 inputs:
   upgrade-from:
-    description: Install this chart first, download a model, then upgrade to this commit's chart as the playbook does.
+    description: Install this chart first with the test model, then upgrade to this commit's chart as the playbook does.
     default: ""
   flavor:
     description: The cluster cluster.sh started, for loading the gateway's image into it.
@@ -55,7 +55,7 @@ runs:
           fi
         } > "$RUNNER_TEMP/gateway.yaml"
 
-    - name: Install lemon8s on the CPU, with the test model and the gateway unless the base chart comes first
+    - name: Install lemon8s on the CPU with the test model, and the gateway unless the base chart comes first
       shell: bash
       env:
         CHART: ${{ inputs.upgrade-from || 'deploy/chart/lemon8s' }}
@@ -66,8 +66,7 @@ runs:
         kubectl create namespace lemonade
         kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
         values=(-f tests/e2e/models.yaml)
-        [ "$GATEWAY" != true ] || values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/gateway.yaml")
-        [ -z "$UPGRADE_FROM" ] || values=()
+        [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/gateway.yaml")
         # A fixed context keeps memory use the same everywhere: Lemonade's auto-tune reads /proc/meminfo, which ignores a container's memory limit.
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")
         if [ "$INSTALL_AS" = namespace-admin ]; then
@@ -90,14 +89,13 @@ runs:
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
         [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
 
-    - name: Download a model, then upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the model and the keys
+    - name: Upgrade to this commit's chart with the playbook's CPU-only command and the test model declared, which keeps the base chart's download and the keys
       if: inputs.upgrade-from
       shell: bash
       env:
         BASE_CHART: ${{ inputs.upgrade-from }}
       run: |
         helm lint --strict deploy/chart/lemon8s -f "$BASE_CHART/tests/all-values.yaml"
-        kubectl -n lemonade exec deploy/lemonade -- lemonade pull "$MODEL"
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the playbook says.
