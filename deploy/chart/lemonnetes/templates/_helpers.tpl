@@ -632,7 +632,8 @@ case $(uname -m) in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
 next=0
 while read -r kind path name pins; do
   code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
-    -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$registry/v2/${path%:*}/manifests/${path##*:}")
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$registry/v2/${path%:*}/manifests/${path##*:}") ||
+    { echo "l8s: the registry didn't answer for $path"; exit 1; }
   case $code in
     200) echo "l8s: the registry has $path"; continue ;;
     404) ;;

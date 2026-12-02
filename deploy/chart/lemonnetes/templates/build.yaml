@@ -57,7 +57,8 @@ spec:
               path={{ $path }}
               code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
                 -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-                "https://l8s-registry.{{ .Release.Namespace }}.svc:5000/v2/${path%:*}/manifests/${path##*:}")
+                "https://l8s-registry.{{ .Release.Namespace }}.svc:5000/v2/${path%:*}/manifests/${path##*:}") ||
+                { echo "l8s: the registry didn't answer for $path"; exit 1; }
               [ "$code" != 200 ] || { echo "l8s: the registry has $path"; exit 0; }
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
