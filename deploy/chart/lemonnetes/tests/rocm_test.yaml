@@ -67,6 +67,9 @@ tests:
           pattern: 'lemonade backends install llamacpp:rocm'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'info=\$\(curl -q -sf http://127.0.0.1:13305/api/v1/system-info\) \|\|\n *\{ echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl''s exit code \$\?"; exit 1; \}'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
           pattern: 'done < /etc/lemonade/build-rocm-gfx1100.txt'
       - equal:
           path: spec.template.spec.containers[0].name
@@ -222,6 +225,9 @@ tests:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: "but host host-c's family in values is gfx1100"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'info=\$\(curl -q -sf http://127.0.0.1:13305/api/v1/system-info\) \|\|\n *\{ echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl''s exit code \$\?"; exit 1; \}'
       - equal:
           path: spec.template.spec.initContainers[0].resources.limits
           value:

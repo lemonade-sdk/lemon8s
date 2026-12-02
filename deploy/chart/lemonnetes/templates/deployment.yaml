@@ -103,7 +103,9 @@ spec:
                 { echo "l8s: Lemonade didn't start"; exit 1; }
               {{- if eq $lemonade.backend "rocm" }}
               {{- /* The build holds one family's ROCm runtime, so every GPU Lemonade sees must be of that family. */}}
-              families=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
+              info=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info) ||
+                { echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl's exit code $?"; exit 1; }
+              families=$(printf '%s' "$info" |
                 perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
               for family in ${families:-none}; do
                 [ "$family" = {{ trimPrefix "rocm-" $lemonade.build }} ] || {

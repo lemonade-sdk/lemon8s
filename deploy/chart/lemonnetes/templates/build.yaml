@@ -63,7 +63,9 @@ spec:
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              families=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
+              info=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info) ||
+                { echo "l8s: http://127.0.0.1:13305/api/v1/system-info failed, with curl's exit code $?"; exit 1; }
+              families=$(printf '%s' "$info" |
                 perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
               for family in ${families:-none}; do
                 [ "$family" = {{ $family }} ] || {
