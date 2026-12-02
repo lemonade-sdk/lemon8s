@@ -124,6 +124,9 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if not .Values.registry.address }}
 {{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
 {{- end }}
+{{- if not .Values.zot.enabled }}
+{{- fail "with hosts, set zot.enabled=true: the download Job pushes each host's models and build there" }}
+{{- end }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- if ne .recipe "llamacpp" }}
 {{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp models only, for now" .name .recipe) }}
@@ -572,12 +575,13 @@ tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's i
 {{- range $path, $sha256 := $files }}
 {{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
 {{- end }}
-{{- $_ := set $models $repo (dict "ref" (printf "%s/l8s/models/%s:%s" $.Values.registry.address (lower $repo) (sha256sum (join "" $pins))) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
+{{- $path := printf "l8s/models/%s:%s" (lower $repo) (sha256sum (join "" $pins)) }}
+{{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
 {{- $builds := dict }}
 {{- range $.Values.hosts }}
 {{- $backend := .backend | default $.Values.backend }}
-{{- $_ := set $builds $backend (printf "%s/l8s/builds/llamacpp/%s:%s" $.Values.registry.address $backend (sha256sum $.Values.image)) }}
+{{- $_ := set $builds $backend (printf "l8s/builds/llamacpp/%s:%s" $backend (sha256sum $.Values.image)) }}
 {{- end }}
 {{- toJson (dict "models" $models "builds" $builds) }}
 {{- end }}
@@ -595,4 +599,58 @@ tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's i
   mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp/{{ index . 1 }}
   subPath: {{ index . 1 }}
   readOnly: true
+{{- end }}
+
+{{- /* With hosts, the download Job packs each image the registry lacks, for its push container:
+each pinned file as one uncompressed layer at the cache's layout, and each build as one, with
+fixed names, times, and owners, so the same files always make the same image. */}}
+{{- define "l8s.pack" -}}
+registry=https://l8s-registry.{{ .Release.Namespace }}.svc:5000
+pack=/var/lib/lemonade/l8s/pack
+rm -rf "$pack"
+mkdir -p "$pack"
+case $(uname -m) in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
+next=0
+while read -r kind path name pins; do
+  code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$registry/v2/${path%:*}/manifests/${path##*:}")
+  case $code in
+    200) echo "l8s: the registry has $path"; continue ;;
+    404) ;;
+    *) echo "l8s: the registry answered $code for $path"; exit 1 ;;
+  esac
+  out=$pack/$next
+  next=$((next + 1))
+  mkdir -p "$out"
+  printf '%s\n' "$path" > "$out/ref"
+  if [ "$kind" = model ]; then
+    root=$HOME/.cache/huggingface/hub
+    revision=$(cat "$root/$name/refs/main")
+    set -- "$name" "$name/refs" "$name/refs/main"
+    tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --no-recursion \
+      -C "$root" -cf "$out/0.tar" "$@"
+    layer=1
+    while read -r _ file; do
+      set -- "$name" "$name/snapshots" "$name/snapshots/$revision"
+      directory=$name/snapshots/$revision
+      for part in $(dirname "$file" | tr / ' '); do
+        [ "$part" = . ] && break
+        directory=$directory/$part
+        set -- "$@" "$directory"
+      done
+      tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --no-recursion \
+        -C "$root" -cf "$out/$layer.tar" "$@" "$name/snapshots/$revision/$file"
+      layer=$((layer + 1))
+    done < "/etc/lemonade/$pins"
+  else
+    tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+      -C "$HOME/.cache/lemonade/bin/llamacpp" -cf "$out/0.tar" "$name"
+  fi
+  diffs=$(layer=0; while [ -e "$out/$layer.tar" ]; do
+    printf '"sha256:%s"\n' "$(sha256sum "$out/$layer.tar" | cut -d' ' -f1)"
+    layer=$((layer + 1))
+  done | paste -sd,)
+  printf '{"architecture":"%s","os":"linux","rootfs":{"type":"layers","diff_ids":[%s]}}' "$arch" "$diffs" > "$out/config.json"
+  echo "l8s: packed $path"
+done < /etc/lemonade/images.txt
 {{- end }}

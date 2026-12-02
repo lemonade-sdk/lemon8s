@@ -126,3 +126,69 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "zot holds the images hosts mount"
+
+  - it: lists each repository's image and each host's build for the download Job to pack
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data["images.txt"]
+          value: |
+            model l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597 models--ggml-org--gemma-3-4b-it-GGUF image-0.sha256
+            model l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a models--unsloth--Qwen3-0.6B-GGUF image-1.sha256
+            build l8s/builds/llamacpp/cpu:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 cpu
+            build l8s/builds/llamacpp/vulkan:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 vulkan
+      - equal:
+          path: data["image-0.sha256"]
+          value: |
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  gemma-3-4b-it-Q4_K_M.gguf
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  mmproj-model-f16.gguf
+
+  - it: downloads and packs first, then pushes with ORAS, which alone holds the push password
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: download
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner'
+      - notContains:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          content:
+            name: registry-push
+            mountPath: /etc/l8s-registry-push
+            readOnly: true
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: push
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^ghcr.io/oras-project/oras:v1.4.0@sha256:'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'org.opencontainers.image.created=1970-01-01T00:00:00Z'
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: registry-push
+            secret:
+              secretName: l8s-registry-push
+              items:
+                - {key: password, path: password}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: registry-ca
+            secret:
+              secretName: l8s-registry-tls
+              items:
+                - {key: ca.crt, path: ca.crt}

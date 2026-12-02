@@ -231,7 +231,7 @@ tests:
       value: Job
     asserts:
       - notExists:
-          path: spec.template.spec.containers[0].resources
+          path: spec.template.spec.initContainers[0].resources
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
       - equal:
@@ -239,7 +239,7 @@ tests:
           value:
             - {key: metadata.name, operator: In, values: [server-a]}
       - matchRegex:
-          path: spec.template.spec.containers[0].command[2]
+          path: spec.template.spec.initContainers[0].command[2]
           pattern: for build in llamacpp:cpu llamacpp:vulkan; do
 
   - it: keeps one host's names and selectors without hosts

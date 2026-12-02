@@ -134,3 +134,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "image volumes, which need Kubernetes 1.36 or later"
+
+  - it: refuses hosts without zot, where the download Job pushes
+    set:
+      zot.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "with hosts, set zot.enabled=true"

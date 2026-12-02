@@ -28,6 +28,19 @@ metadata:
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: before-hook-creation
 data:
+  {{- if .Values.hosts }}
+  {{- $images := include "l8s.images" . | fromJson }}
+  {{- $list := list }}
+  {{- range $k, $repo := keys $images.models | sortAlpha }}
+  {{- $image := get $images.models $repo }}
+  {{- $list = append $list (printf "model %s %s image-%d.sha256\n" $image.path $image.dir $k) }}
+  {{- $_ := set $files (printf "image-%d.sha256" $k) $image.pins }}
+  {{- end }}
+  {{- range $backend, $path := $images.builds }}
+  {{- $list = append $list (printf "build %s %s\n" $path $backend) }}
+  {{- end }}
+  {{- $_ := set $files "images.txt" (join "" $list) }}
+  {{- end }}
   {{- omit $files "defaults.json" | toYaml | nindent 2 }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -109,7 +122,11 @@ spec:
       {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
       {{- . | nindent 6 }}
       {{- end }}
+      {{- if .Values.hosts }}
+      initContainers:
+      {{- else }}
       containers:
+      {{- end }}
         - name: download
           image: {{ .Values.image }}
           command:
@@ -172,6 +189,9 @@ spec:
               printf '%s\n' "$declared" > /var/lib/lemonade/l8s/models.new
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
+              {{- if .Values.hosts }}
+              {{- include "l8s.pack" . | nindent 14 }}
+              {{- end }}
           env:
             - name: HOME
               value: /var/lib/lemonade
@@ -192,10 +212,75 @@ spec:
           {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
+            {{- if .Values.hosts }}
+            - name: registry-ca
+              mountPath: /etc/l8s-registry
+              readOnly: true
+            {{- end }}
+      {{- if .Values.hosts }}
+      containers:
+        - name: push
+          image: {{ .Values.registry.orasImage }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              for image in /pack/*/; do
+                [ -e "$image/ref" ] || continue
+                cd "$image"
+                ref=l8s-registry.{{ .Release.Namespace }}.svc:5000/$(cat ref)
+                set --
+                layer=0
+                while [ -e "$layer.tar" ]; do
+                  set -- "$@" "$layer.tar:application/vnd.oci.image.layer.v1.tar"
+                  layer=$((layer + 1))
+                done
+                {{- /* The created time is fixed, so a pack pushed twice keeps its digest. */}}
+                oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin \
+                  --annotation org.opencontainers.image.created=1970-01-01T00:00:00Z \
+                  --config config.json:application/vnd.oci.image.config.v1+json "$ref" "$@" \
+                  < /etc/l8s-registry-push/password ||
+                  { echo "l8s: $ref didn't reach the registry, for the reason ORAS gives above"; exit 1; }
+                cd /
+                rm -rf "$image"
+              done
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /pack
+              subPath: l8s/pack
+            - name: registry-ca
+              mountPath: /etc/l8s-registry
+              readOnly: true
+            - name: registry-push
+              mountPath: /etc/l8s-registry-push
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-models
+        {{- if .Values.hosts }}
+        - name: registry-ca
+          secret:
+            secretName: l8s-registry-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: registry-push
+          secret:
+            secretName: l8s-registry-push
+            items:
+              - key: password
+                path: password
+        {{- end }}
         - name: defaults
           configMap:
             name: {{ .Release.Name }}-download
