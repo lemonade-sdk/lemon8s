@@ -201,9 +201,15 @@ lemon8s's decisions read its own Users and Sessions, and no existing proxy made 
 
 Planned before the first release: the gateway's own overhead, measured on the GPU, and a comparison with Agent Router v1.3.0 on the same host.
 
-### HTTPS with name-constrained TLS (on main)
+### HTTPS, and what trusting its certificate means (on main)
 
-The gateway serves HTTPS on port 13308. With cert-manager installed, a CA of the install's own signs the gateway's certificate, and the CA carries `nameConstraints` built from the certificate's names, so it can vouch only for the gateway. Without cert-manager, the chart makes a self-signed certificate and keeps it across upgrades. `tls.existingSecret` takes a certificate of the operator's own. Either way, a client that trusts lemon8s trusts only the gateway's names.
+The gateway serves HTTPS on port 13308. What a client that trusts lemon8s's certificate also trusts depends on where the certificate comes from:
+
+- **With cert-manager installed,** a CA of the install's own signs the gateway's certificate. The CA carries `nameConstraints` built from the certificate's names and addresses, so it can vouch only for those addresses and those names, subdomains included.
+- **Without cert-manager,** the chart makes a self-signed certificate, with no CA, and keeps it across upgrades, so trusting it trusts that one certificate.
+- **With `tls.existingSecret`,** the operator brings the certificate and its CA, and lemon8s doesn't constrain what that CA may vouch for.
+
+In every case, the client must still check that the certificate names the address it connects to.
 
 ### A LoadBalancer facing the LAN (on main)
 
@@ -229,9 +235,9 @@ On every route, the gateway refuses the top-level fields that belong to the oper
 
 Planned: with the prompt cache shared within a label, the gateway also refuses a client's `cache_prompt` and `n_cache_reuse`, where on main it overwrites `cache_prompt` with `false`. `/v1/messages` follows the same rules.
 
-### The label on every answer (on main)
+### The label on answers to a valid key (on main)
 
-Every answer carries a `Lemon8s-Label` header, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is lemon8s's own versioned schema, shaped like the MCP convention.
+Once the gateway knows a request's Session, its answer carries a `Lemon8s-Label` header, refusals included, such as `{"version":1,"confidentiality":["finance"],"integrity":"untrusted"}`, valid against a JSON Schema that ships with the chart. `confidentiality` lists the tags of data the answer holds, so an agent harness can track where data flows; `integrity` is always `untrusted`, because a model's output can be steered by its input. No versioned standard for such labels exists yet: the label convention for MCP's `_meta` field shipped behind flags, and Microsoft's FIDES reads principals, not tags. So the header is lemon8s's own versioned schema, shaped like the MCP convention. Answers given before the gateway knows the Session carry none: the readiness check, routes and methods it doesn't serve, and missing or invalid keys.
 
 ### Bounds before and after the key (on main)
 
@@ -295,7 +301,7 @@ The sandbox is a plain container, not a VM. Kata Containers and Firecracker need
 
 ### User namespaces where supported (planned)
 
-With `hostUsers: false`, the pod gets its own user namespace, so root inside it maps to an unprivileged user on the host, and a container escape lands with no privilege. The workspace sets it on the distributions that support it: it's checked on K3s before the first release, the other distributions after it, and the docs list the results. The typed Terraform provider doesn't expose `host_users` ([terraform-provider-kubernetes issue 2818](https://github.com/hashicorp/terraform-provider-kubernetes/issues/2818)), so the template writes the pod with `kubernetes_manifest`. On kind, every user-namespaced pod failed to start (`error mounting "sysfs" to rootfs at "/sys": operation not permitted`), since a kind node is itself a container.
+With `hostUsers: false`, the pod gets its own user namespace, so root inside it maps to an unprivileged user on the host, and an escape that relies on root's identity lands with no privilege on the host. A kernel or container-runtime exploit can still escalate, as [security.md](security.md) states. The workspace sets it on the distributions that support it: it's checked on K3s before the first release, the other distributions after it, and the docs list the results. The typed Terraform provider doesn't expose `host_users` ([terraform-provider-kubernetes issue 2818](https://github.com/hashicorp/terraform-provider-kubernetes/issues/2818)), so the template writes the pod with `kubernetes_manifest`. On kind, every user-namespaced pod failed to start (`error mounting "sysfs" to rootfs at "/sys": operation not permitted`), since a kind node is itself a container.
 
 ### The agent comes in the image (planned)
 

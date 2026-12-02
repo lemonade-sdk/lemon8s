@@ -24,14 +24,14 @@ Each open request registers its cut handle the moment control opens it, before a
 The gateway frames streams at event boundaries, so it only ever adds an event between two of the engine's events. A cut ends the stream with its format's error event, and the format's success event never comes:
 
 - **Chat completions:** `data: {"error":{"message":"…","type":"access_revoked","code":"<reason>"}}`, with no `data: [DONE]`. OpenAI's Python SDK raises `APIError` on a chunk that carries `error`.
-- **The Responses API:** `event: error`, with `{"type":"error","code":"<reason>","message":"…","sequence_number":<next>}`, and no `response.completed`.
+- **The Responses API:** `event: error`, with `{"type":"error","code":"<reason>","message":"…","sequence_number":<next>}`, and no `response.completed` or `response.incomplete`.
 - **The Messages API:** an `error` event, and no `message_stop`.
 
 A cut before the headers go out is a 403 `access_revoked`, never a 200. A cut answer that isn't streamed gets the same 403. Either way, the gateway closes its connection to the engine.
 
 ### Honest endings
 
-A stream counts as whole only on its format's last event: on chat completions, `[DONE]` after a chunk with `finish_reason` set; on the Responses API, `response.completed`; on the Messages API, `message_stop`. A stream that ends any other way ends with an error event, `engine_stream_truncated`.
+A stream counts as whole only on its format's last event: on chat completions, `[DONE]` after a chunk with `finish_reason` set; on the Responses API, `response.completed`, or `response.incomplete`, which ends a response that stopped early, such as at `max_output_tokens`, and which the gateway passes on with its status and its `incomplete_details.reason`; on the Messages API, `message_stop`. A stream that ends any other way ends with an error event, `engine_stream_truncated`.
 
 Lemonade sends an SSE comment, `: ping`, every second while an engine's response is open, so silence means Lemonade or its host is gone. The idle timeout for streams drops from 60 seconds to 10, and answers that aren't streamed keep 600 seconds.
 

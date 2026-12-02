@@ -53,7 +53,7 @@ Node Feature Discovery's built-in sources (kernel, kconfig, swap, SMT, RDT, and 
 
 ### Pausing and leaving
 
-- **Pause:** the owner says "not now". The host is cordoned and its engine pods drained, freeing GPU memory; if a node's own credential can't do that, a self-set `lemon8s.io/paused` label that engines' affinity requires absent. `shutdownGracePeriod` stays at 5 s or less.
+- **Pause:** the owner says "not now". The host is cordoned and its engine pods drained, freeing GPU memory; if a node's own credential can't do that, the owner sets a `lemon8s.io/paused` label, and a privileged controller drains that host's engine pods. Engines' affinity requires the label absent, but that only keeps new engine pods off: Kubernetes doesn't evict running pods when a node label changes (`IgnoredDuringExecution`). `shutdownGracePeriod` stays at 5 s or less.
 - **`lemon8s leave`:** refuses while local volumes are bound; deletes its own Node with its own credential (an admission policy limits that right to the node's own object); runs K3s's uninstall script; wipes pod logs and containerd's state; and rotates its trust group's Lemonade key, since the departed host knew it. It reboots to clear GPU memory only once a test shows that a reboot clears it on a Strix Halo.
 
 ### Where everything runs
@@ -63,7 +63,7 @@ Node Feature Discovery's built-in sources (kernel, kconfig, swap, SMT, RDT, and 
 - **Agents and the download Job** run only on always-on hosts, never on a workstation, and off the control-plane host once there are two always-on hosts.
 - **A Lemonade key per trust group,** in its own Secret, rotated when a host leaves the group.
 
-The gateway dials the address of the engine endpoint that control verified, on the engine's host, never the engine's Service name, which could reach a pod that became ready on another node before control's watch saw it. It keeps engine connections alive with `TCP_USER_TIMEOUT` near 20 s, so a stream to a host that slept ends within that, and answers a label with no ready engine with a 503 that says why: every trusted host asleep, a host still pulling, or none trusted.
+The gateway dials the address of the engine endpoint that control verified, on the engine's host, never the engine's Service name, which could reach a pod that became ready on another node before control's watch saw it. A stream to a host that slept ends through the stream's read deadline: Lemonade sends a comment every second while a response is open, so 10 seconds with no bytes ends the stream as truncated ([live cuts](live-cuts.md#honest-endings)). Idle pooled connections use TCP keepalive, with explicit idle, interval, and count settings, and `TCP_USER_TIMEOUT` bounds a request whose bytes the host never acknowledges. The gateway answers a label with no ready engine with a 503 that says why: every trusted host asleep, a host still pulling, or none trusted.
 
 ### Models as images
 

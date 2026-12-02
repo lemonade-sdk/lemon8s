@@ -35,7 +35,7 @@ KEDA, Kubernetes' event-driven autoscaler, reads the gateway's demand for each e
 
 ### Engines nobody claims
 
-A small reconciler in the gateway's process, an estimated 80 lines, reads each Lemonade's loaded models and unloads any engine that no ready pod on that host claims, such as one whose pod died without running `preStop`. Each engine's idle timeout is the backstop. A lease or owner on a Lemonade registration, an upstream request, would replace it.
+A small reconciler in the gateway's process, an estimated 80 lines, reads each Lemonade's loaded models and unloads any engine that no pod claims, such as one whose pod died without running `preStop`. Ownership doesn't follow readiness, since an engine loads before its pod is ready, and readiness can blip while it serves: an engine is claimed while any pod of its Deployment exists on that host, ready or not, which starts before the pod loads anything. The reconciler unloads an engine only after no such pod has existed for a grace period. The shared Lemonade's own idle eviction is off, so nothing else unloads an orphan. A lease or owner on a Lemonade registration, an upstream request, would replace the reconciler.
 
 ## The evidence
 
