@@ -35,6 +35,8 @@ fi
 # Git Bash on Windows would otherwise rewrite paths meant for the workspace, such as /etc/lemon8s.
 export MSYS_NO_PATHCONV=1
 export CODER_CONFIG_DIR=$PWD/.demo/coder-config
+# Coder's CLI keeps its session in the OS keyring on macOS and Windows; keep it in .demo everywhere.
+export CODER_USE_KEYRING=false
 (umask 077 && mkdir -p .demo/bin)
 # K0S runs k0s where it isn't on the host's PATH, such as in a container: docker exec -i k0s k0s
 read -ra k0s <<< "${K0S:-sudo k0s}"
@@ -196,5 +198,5 @@ cat <<EOF
 
 The demo runs. Coder's dashboard is at http://localhost:8080, through a port-forward in the background:
 sign in as ana@example.com, with the password in .demo/coder-password, and open the workspace demo.
-From this terminal: CODER_CONFIG_DIR=.demo/coder-config $coder ssh -t demo -- claude
+From this terminal: CODER_CONFIG_DIR=.demo/coder-config CODER_USE_KEYRING=false $coder ssh -t demo -- claude
 EOF

@@ -46,7 +46,7 @@ Qwen3-0.6B answers, but it's too small for real work. For a model that calls too
 These steps use the CLIs and the operator's kubeconfig the demo left in `.demo`, from the repository's root:
 
 ```bash
-export CODER_CONFIG_DIR=$PWD/.demo/coder-config PATH=$PWD/.demo/bin:$PATH
+export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PWD/.demo/bin:$PATH
 ```
 
 1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username lee --email lee@example.com`, which prints their password.
