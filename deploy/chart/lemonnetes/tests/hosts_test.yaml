@@ -182,6 +182,17 @@ tests:
             name: data
             emptyDir: {}
 
+  - it: starts a host that has no engines, with nothing to import
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    documentIndex: 1
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'for model in /etc/lemonade/model-\*.json /etc/lemonade/engine-\*.json; do\n *\[ -e "\$model" \] \|\| continue'
+
   - it: checks every pin before Lemonade starts, after registering the host's models offline
     template: deployment.yaml
     documentIndex: 1

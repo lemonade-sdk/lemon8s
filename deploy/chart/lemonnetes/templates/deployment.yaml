@@ -116,6 +116,8 @@ spec:
               {{- end }}
               {{- /* Offline, Lemonade registers a model whose files are already there, then exits 1 saying it can't download them; the pins below check them. */}}
               for model in /etc/lemonade/model-*.json /etc/lemonade/engine-*.json; do
+                {{- /* A host with no engines has neither. */}}
+                [ -e "$model" ] || continue
                 lemonade import "$model" > /tmp/import 2>&1 ||
                   grep -qxF "Error pulling model: Lemond is in offline mode, models not downloaded" /tmp/import || {
                   cat /tmp/import
