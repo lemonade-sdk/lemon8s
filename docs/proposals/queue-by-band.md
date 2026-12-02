@@ -40,16 +40,16 @@ Every default ships as a chart value, so a measurement retunes it without code. 
 
 The gateway exports each engine's demand, running plus waiting, which KEDA can read to scale engines from zero ([engine pods](engine-pods.md)).
 
-### Why lemon8s's own
+### Why Lemonetes's own
 
-Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool. The Gateway API Inference Extension's flow control returned 503 with the trusted engine full and another idle, and the llm-d router closed [issue 3077](https://github.com/llm-d/llm-d-router/issues/3077) by dropping endpoint subsetting as "incompatible with flow control saturation". The queue ports a prototype's dispatcher (563 lines, with its metrics), which already has bands, a kept interactive slot, bounded queues, and expiry, and adds what lemon8s needs: an estimated 500 lines of code and 350 of tests.
+Nothing upstream waits for a slot among exactly a subset of trusted engines. tokio's `Semaphore` and tower's `ConcurrencyLimit` limit one pool. The Gateway API Inference Extension's flow control returned 503 with the trusted engine full and another idle, and the llm-d router closed [issue 3077](https://github.com/llm-d/llm-d-router/issues/3077) by dropping endpoint subsetting as "incompatible with flow control saturation". The queue ports a prototype's dispatcher (563 lines, with its metrics), which already has bands, a kept interactive slot, bounded queues, and expiry, and adds what Lemonetes needs: an estimated 500 lines of code and 350 of tests.
 
 ### Changes to the resources
 
 - `band` on the Session: `interactive` by default, or `agent`, immutable like the rest of its spec.
 - `parallelism` on the ModelDeployment: 4 by default, passed to the engine's `--parallel`.
 - A cap per person on requests in flight, with a chart default, refused as `user_busy`.
-- `lemon8s session create --band agent`.
+- `lemon3s session create --band agent`.
 
 ## Tests
 

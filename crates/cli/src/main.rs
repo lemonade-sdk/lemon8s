@@ -1,4 +1,4 @@
-//! `lemon8s`, for operators in the `lemon8s:operators` group: issue and close people's keys under
+//! `lemon3s`, for operators in the `lemon3s:operators` group: issue and close people's keys under
 //! your own kubeconfig, and print the custom resource definitions.
 
 #![cfg_attr(
@@ -31,13 +31,13 @@ use kube::{Api, Client, Resource};
 const CLOCK_SKEW_MARGIN: SignedDuration = SignedDuration::from_mins(5);
 /// The gateway's setting for the longest a key works, which the chart sets from
 /// `sessions.maxLifetimeDays`.
-const MAX_DAYS: &str = "LEMON8S_MAX_SESSION_DAYS";
+const MAX_DAYS: &str = "LEMON3S_MAX_SESSION_DAYS";
 
 #[derive(Parser)]
 #[command(
-    name = "lemon8s",
+    name = "lemon3s",
     version,
-    about = "Issue and close people's keys to a lemon8s install"
+    about = "Issue and close people's keys to a Lemonetes install"
 )]
 struct Cli {
     /// The install's namespace; your kubeconfig's by default.
@@ -58,7 +58,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum SessionCommand {
-    /// Issue a key to a User, and print it once: lemon8s keeps only its SHA-256.
+    /// Issue a key to a User, and print it once: Lemonetes keeps only its SHA-256.
     Create {
         /// The User's name.
         #[arg(long)]
@@ -105,7 +105,7 @@ fn new_key() -> Result<String, String> {
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| "the system's random source failed".to_owned())?;
-    Ok(format!("l8s-{}", hex::encode(bytes)))
+    Ok(format!("l3s-{}", hex::encode(bytes)))
 }
 
 /// The longest a key in `namespace` may last, in days, as its gateway's Deployment sets it.
@@ -114,13 +114,13 @@ async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
     let listed = gateways
         .list(
             &ListParams::default()
-                .labels("app.kubernetes.io/name=lemon8s,app.kubernetes.io/component=gateway"),
+                .labels("app.kubernetes.io/name=lemon3s,app.kubernetes.io/component=gateway"),
         )
         .await
         .map_err(|e| format!("finding the gateway in {namespace}: {e}"))?;
     let [gateway] = listed.items.as_slice() else {
         return Err(format!(
-            "{namespace} has {} lemon8s gateways, not one",
+            "{namespace} has {} Lemonetes gateways, not one",
             listed.items.len()
         ));
     };
@@ -145,7 +145,7 @@ async fn main() -> ExitCode {
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("lemon8s: {error}");
+            eprintln!("lemon3s: {error}");
             ExitCode::FAILURE
         }
     }
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn a_key_is_long_and_random_and_a_session_name_is_a_sha256() {
         let key = new_key().unwrap();
-        assert!(key.starts_with("l8s-") && key.len() == 68);
+        assert!(key.starts_with("l3s-") && key.len() == 68);
         assert_ne!(new_key().unwrap(), key);
         assert!(is_session_name(&String::from(KeyHash::of(&key))));
         assert!(!is_session_name(&key));

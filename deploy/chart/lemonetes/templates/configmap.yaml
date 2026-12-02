@@ -1,0 +1,9 @@
+{{- $files := include "lemon3s.files" . | fromJson }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-defaults
+  labels:
+    {{- include "lemon3s.labels" . | nindent 4 }}
+data:
+  {{- pick $files "defaults.json" | toYaml | nindent 2 }}

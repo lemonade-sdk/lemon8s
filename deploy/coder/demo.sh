@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The agents demo that docs/playbooks/agents-with-coder.md describes: lemon8s with its gateway, Coder, and
+# The agents demo that docs/playbooks/agents-with-coder.md describes: Lemonetes with its gateway, Coder, and
 # a workspace whose agent answers through the gateway. Run it from the repository's root; it keeps its
 # files, keys and CLIs included, in .demo.
 set -euo pipefail
@@ -32,7 +32,7 @@ if [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; then
   exit 2
 fi
 
-# Git Bash on Windows would otherwise rewrite paths meant for the workspace, such as /etc/lemon8s.
+# Git Bash on Windows would otherwise rewrite paths meant for the workspace, such as /etc/lemon3s.
 export MSYS_NO_PATHCONV=1
 export CODER_CONFIG_DIR=$PWD/.demo/coder-config
 # Coder's CLI keeps its session in the OS keyring on macOS and Windows; keep it in .demo everywhere.
@@ -58,24 +58,24 @@ build() {
 }
 
 echo "== Building the images, which no one publishes yet, and loading them into the cluster"
-lemon8s=lemon8s
+lemon3s=lemon3s
 built=
 if [ -z "$gateway_image" ]; then
   built=yes
-  gateway_image="lemon8s-gateway:dev"
+  gateway_image="lemon3s-gateway:dev"
   build "$gateway_image" crates
   if [ "$distribution" = rancher-desktop ]; then
     nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
   else
     docker build --target cli --output type=local,dest=.demo/bin crates
   fi
-  lemon8s=.demo/bin/lemon8s
+  lemon3s=.demo/bin/lemon3s
 fi
-workspace_image="lemon8s-$(basename "$workspace"):dev"
+workspace_image="lemon3s-$(basename "$workspace"):dev"
 build "$workspace_image" "$workspace"
 
-echo "== lemon8s with its gateway, and an engine for agents"
-kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemon8s/crds/
+echo "== Lemonetes with its gateway, and an engine for agents"
+kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonetes/crds/
 first=()
 if ! helm -n lemonade status lemonade >/dev/null 2>&1; then
   kubectl create namespace lemonade --dry-run=client -o yaml | kubectl apply -f -
@@ -84,7 +84,7 @@ if ! helm -n lemonade status lemonade >/dev/null 2>&1; then
 fi
 node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
 [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
-helm upgrade --install lemonade deploy/chart/lemon8s --namespace lemonade --timeout 30m --reset-then-reuse-values "${first[@]}" \
+helm upgrade --install lemonade deploy/chart/lemonetes --namespace lemonade --timeout 30m --reset-then-reuse-values "${first[@]}" \
   -f deploy/coder/demo.yaml --set gateway.image="$gateway_image" --set node="$node"
 if [ -n "$built" ]; then
   # An image built again keeps its tag, so the gateway restarts to run it.
@@ -110,12 +110,12 @@ helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/c
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
-echo "== The gateway's certificate for workspaces, and a lemon8s User for ana"
+echo "== The gateway's certificate for workspaces, and a lemon3s User for ana"
 tls=$(kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
-kubectl -n lemonade get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon8s-ca.pem
-kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt=.demo/lemon8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n lemonade get users.lemon8s.io ana >/dev/null 2>&1 || kubectl -n lemonade apply -f - <<'EOF'
-apiVersion: lemon8s.io/v1alpha1
+kubectl -n lemonade get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon3s-ca.pem
+kubectl -n agents create configmap lemon3s-ca --from-file=ca.crt=.demo/lemon3s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n lemonade get users.lemon3s.io ana >/dev/null 2>&1 || kubectl -n lemonade apply -f - <<'EOF'
+apiVersion: lemon3s.io/v1alpha1
 kind: User
 metadata: {name: ana}
 spec: {clearance: []}
@@ -156,11 +156,11 @@ else
     --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
 fi
 ana_id=$("$coder" users show ana -o json | jq -b -e -r .id)
-if ! kubectl -n agents get secret "lemon8s-key-$ana_id" >/dev/null 2>&1; then
+if ! kubectl -n agents get secret "lemon3s-key-$ana_id" >/dev/null 2>&1; then
   (umask 077 && kubectl config view --raw -o json |
-    jq -b '.users[].user += {"as": "lemon8s-demo", "as-groups": ["lemon8s:operators"]}' > .demo/operator.json)
-  key=$(KUBECONFIG=.demo/operator.json "$lemon8s" -n lemonade session create --user ana --expires 30d)
-  kubectl -n agents create secret generic "lemon8s-key-$ana_id" --from-literal=key="$key"
+    jq -b '.users[].user += {"as": "lemon3s-demo", "as-groups": ["lemon3s:operators"]}' > .demo/operator.json)
+  key=$(KUBECONFIG=.demo/operator.json "$lemon3s" -n lemonade session create --user ana --expires 30d)
+  kubectl -n agents create secret generic "lemon3s-key-$ana_id" --from-literal=key="$key"
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
@@ -189,7 +189,7 @@ fi
 echo "== demo's agent's answer through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
 lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
-gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon8s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13308/readyz || true")
+gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon3s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13303/readyz || true")
 internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
 direct=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")
 echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."

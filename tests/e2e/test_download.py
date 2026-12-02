@@ -10,7 +10,7 @@ import subprocess
 import pytest
 from conftest import kubectl
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemon8s"
+CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 
 
@@ -75,7 +75,7 @@ def started_after_download() -> None:
     done = datetime.datetime.fromisoformat(job["status"]["completionTime"])
     assert created >= done, (created, done)
     waited = kubectl("logs", pod["metadata"]["name"], "-c", "download")
-    assert "lemon8s: waiting for revision" in waited, waited
+    assert "lemon3s: waiting for revision" in waited, waited
 
 
 @pytest.fixture
@@ -124,7 +124,7 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped(tmp_path, decl
         assert failed == "PodFailurePolicy", failed
         log = kubectl("logs", "job/lemonade-download")
         assert f"{next(iter(pinned))}: FAILED" in log, log
-        assert f"lemon8s: user.{declared[0]['name']} differs from its pins" in log, log
+        assert f"lemon3s: user.{declared[0]['name']} differs from its pins" in log, log
         replicas = kubectl("get", "deploy/lemonade", "-o", "jsonpath={.spec.replicas}")
         assert replicas == "0", replicas
         assert kubectl("get", "pods", "-l", LEMONADE, "-o", "name") == ""

@@ -139,7 +139,7 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
         let message = format!("{}: {}", refusal.code, refusal.message);
         json!({"type": "error", "error": {"type": kind, "message": message}})
     } else {
-        json!({"error": {"message": refusal.message, "type": "lemon8s", "code": refusal.code}})
+        json!({"error": {"message": refusal.message, "type": "lemon3s", "code": refusal.code}})
     };
     full(refusal.status, "application/json", body.to_string())
 }
@@ -269,7 +269,7 @@ impl Gateway {
                     .iter()
                     .map(|m| {
                         let created = m.created.map_or(0, jiff::Timestamp::as_second);
-                        json!({"id": m.name, "object": "model", "created": created, "owned_by": "lemon8s"})
+                        json!({"id": m.name, "object": "model", "created": created, "owned_by": "lemon3s"})
                     })
                     .collect();
                 let body = json!({"object": "list", "data": data});
@@ -709,7 +709,7 @@ mod tests {
     use super::*;
 
     const NAMESPACE: &str = "lemonade";
-    const KEY: &str = "l8s-test";
+    const KEY: &str = "l3s-test";
     const IDLE: Duration = Duration::from_secs(60);
     const ROOMY: u32 = 1 << 30;
     const PARALLEL: usize = 4;
@@ -1128,7 +1128,7 @@ mod tests {
             json!({"version": 1, "confidentiality": ["finance"], "integrity": "untrusted"})
         );
         for (path, key) in [
-            ("/v1/chat/completions", "l8s-unknown"),
+            ("/v1/chat/completions", "l3s-unknown"),
             ("/api/v1/pull", KEY),
         ] {
             let response = gateway.clone().handle(call(path, key, "{}")).await.unwrap();
@@ -1137,7 +1137,7 @@ mod tests {
         }
         let unknown = gateway
             .clone()
-            .handle(call("/v1/chat/completions", "l8s-unknown", "{}"))
+            .handle(call("/v1/chat/completions", "l3s-unknown", "{}"))
             .await
             .unwrap();
         assert_eq!(unknown.headers()[CONNECTION], "close");
@@ -1168,7 +1168,7 @@ mod tests {
                 "operator_field",
             ),
             (
-                "l8s-unknown",
+                "l3s-unknown",
                 "{}",
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
@@ -1196,7 +1196,7 @@ mod tests {
             assert!(message.starts_with(&format!("{code}: ")), "{refusal}");
         }
         let chat = gateway
-            .handle(call("/v1/chat/completions", "l8s-unknown", "{}"))
+            .handle(call("/v1/chat/completions", "l3s-unknown", "{}"))
             .await
             .unwrap();
         let body = chat.into_body().collect().await.unwrap().to_bytes();
@@ -1216,7 +1216,7 @@ mod tests {
         ));
         let never_ends = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
         let request = Request::post("/v1/chat/completions")
-            .header(AUTHORIZATION, "Bearer l8s-unknown")
+            .header(AUTHORIZATION, "Bearer l3s-unknown")
             .body(never_ends)
             .unwrap();
         let response = tokio::time::timeout(Duration::from_secs(5), gateway.handle(request))

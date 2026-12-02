@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "lemon8s"
+name = "lemon3s"
 path = "src/main.rs"
 
 [dependencies]

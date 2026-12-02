@@ -1,4 +1,4 @@
-"""Fixtures for the end-to-end tests, which run against a live lemon8s install."""
+"""Fixtures for the end-to-end tests, which run against a live Lemonetes install."""
 
 import dataclasses
 import json
@@ -133,7 +133,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     parser.addoption(
         "--gateway",
-        help="the gateway's URL, such as https://localhost:13308, to test it too",
+        help="the gateway's URL, such as https://localhost:13303, to test it too",
     )
     parser.addoption(
         "--upgrades",

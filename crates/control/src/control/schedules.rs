@@ -252,10 +252,10 @@ fn run(control: &Control, revokers: Vec<Revoke>, lines: &Lines) {
         if let Some(session) = line["revoked"].as_str() {
             revoked.insert(session.to_owned());
         }
-        let allowed = line["lemon8s.decision"] == "allow";
-        let action = line["lemon8s.action"].as_str().unwrap_or_default();
+        let allowed = line["lemon3s.decision"] == "allow";
+        let action = line["lemon3s.action"].as_str().unwrap_or_default();
         let session = line["gen_ai.conversation.id"].as_str().unwrap_or_default();
-        let Some(id) = line["lemon8s.request"].as_u64() else {
+        let Some(id) = line["lemon3s.request"].as_u64() else {
             continue;
         };
         match action {
