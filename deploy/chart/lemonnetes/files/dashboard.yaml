@@ -232,25 +232,25 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/gpu-busy"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/gpu-memory"
           - x: 0
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/cpu"
           - x: 12
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
@@ -263,25 +263,25 @@ spec:
             open: true
         items:
           - x: 0
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/tokens"
           - x: 12
-            y: 0
+            "y": 0
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/engine-requests"
           - x: 0
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
               "$ref": "#/spec/panels/first-token"
           - x: 12
-            y: 8
+            "y": 8
             width: 12
             height: 8
             content:
