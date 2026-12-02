@@ -582,6 +582,36 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - gpt-oss-120b ran after the other models, not interleaved with them, so its first calls' times don't compare with theirs.
 - **Grade:** one session, with the runs in randomized order.
 
+### Through the gateway on a Strix Halo's GPU, with Claude Code's answers capped, Qwen3.6-35B-A3B passed 15 of 15 tasks at each of four settings and never compacted in 60 runs
+
+- **Device:** the Strix Halo's GPU.
+- **Evidence:** the previous finding's five tasks, 3 times each, so 15 runs per setting, run by Claude Code in a Coder workspace, with every call through the gateway with a person's key. Claude Code's context, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, was the engine's `ctxSize`, as the agents template sets it, and its output cap, `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, an eighth of that. The first setting is the template's and `demo.yaml`'s:
+
+| Engine setting | Claude Code's context and output cap | GTT in use | Tasks passed, of 15 | Runs that compacted | Wall time per run, median (min–max) | TTFT of a session's later calls, median (p90) | Share of a later call's prompt read from the cache, median |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `ctxSize` 32,768, 1 slot | 32,768 and 4,096 | 23,150 MiB | 15 | 0 | 28.4 s (22.1–104.4) | 0.40 s (10.8) | 0.983 |
+| `ctxSize` 65,536, 1 slot | 65,536 and 8,192 | 23,815 MiB | 15 | 0 | 30.6 s (21.3–41.2) | 0.41 s (11.2) | 0.982 |
+| `ctxSize` 65,536, 2 slots with `--kv-unified` | 65,536 and 8,192 | 25,224 MiB | 15 | 0 | 32.3 s (22.1–99.2) | 0.44 s (11.2) | 0.979 |
+| The same, with `preserve_thinking` false | 65,536 and 8,192 | 25,364 MiB | 15 | 0 | 36.5 s (21.8–47.1) | 0.44 s (11.3) | 0.976 |
+
+- **Without the output cap,** on the first engine setting, with Claude Code's context at 32,768, a day earlier: 13 of 15 tasks passed; every run compacted, 12 of the 15 three times, where Claude Code stops with "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row"; the median run took 118 s; a session's later calls' TTFT was 1.99 s at the median (p90 10.48 s, n = 132); and 0.878 of a later call's prompt came from the cache. Claude Code's first request was about 12,000 tokens. Claude Code reserves its default output budget inside the context it's given, so at 32,768 tokens without the cap it had little room beyond that first request.
+- **A larger context, a second slot, and `preserve_thinking` false added nothing** to the tasks passed or the compactions. The median wall time rose from 28.4 s to 36.5 s across the four settings, in the order they ran.
+- **Compaction,** one session per engine setting, without the output cap: 8 turns, each reading one file of about 4,250 words, the first of which held a planted code, then a turn asking for it from memory. The first setting compacted on turn 2 and the fourth on turn 6, and both answered with the code from memory. The second never compacted, but on turn 1 it didn't call its Read tool, asked where the file was, and later said it never read it. The third compacted on turn 6, and its last summary kept the code, but it named another file as the first it read. Each is one session, so these show what can happen, not a rate.
+- **Conditions:**
+  - 2026-12-02, one session; the uncapped run, 2026-12-01; the common conditions above.
+  - Lemonade 2026.48.3 on Vulkan, with its llama-server b12233 and `radv_clear_lds=true`, installed by the chart with the agents playbook's Qwen3.6-35B-A3B entry (unsloth's UD-Q4_K_XL, with its F16 `mmproj` file) and `engineParallel` 1 or 2, so llama-server's `--ctx-size` was `ctxSize` times the slots: 32,768, 65,536, or 131,072.
+  - No engine flags in the model's entry, so Lemonade applied its defaults for Qwen3.6's architecture: `--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.00 --repeat-penalty 1.0` and the chat template's `preserve_thinking` true, which the fourth setting turned off. The chart's `--cache-ram 0 --no-cache-idle-slots`.
+  - Claude Code 2.1.334 in the agents workspace image, with Python 3.13 and, added for this run, pytest, so the tasks' tests ran where Claude Code did. The uncapped run's image had no pytest, and its tests ran outside the workspace.
+  - Claude Code's other settings as the agents template sets them: `ANTHROPIC_MODEL` and the other model variables all Qwen3.6-35B-A3B, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, and the gateway's CA.
+  - Each run: `claude -p "<task>" --output-format stream-json --verbose --max-turns 30 --allowedTools Read Write Edit Bash` in a new Git repository in the workspace. The 15 runs in a random order, the same order for every setting.
+  - GTT read from the host; GTT capped at 62.5 GiB. TTFT and cache reads from Lemonade's log.
+- **Limits:**
+  - One host, one session, and n = 3 per task and setting; one compaction session per setting.
+  - The settings ran in sequence, not interleaved, so the rise in wall time isn't separated from drift.
+  - The uncapped run also lacked pytest in the workspace, so its 2 failures aren't the cap's alone: one of them couldn't run its tests. Its compactions are the cap's.
+  - The same five small synthetic tasks as the previous finding; no long sessions, and no one else using the engine.
+- **Grade:** one session, with the runs in randomized order.
+
 ### Published agent sandboxes are small and mostly idle at the median, with a large tail
 
 - **Device:** datacenter servers.
@@ -741,7 +771,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - CPU-only hosts: the end-to-end tests run on the CPU, and one trial ran on a shared host's CPU, but nothing is benchmarked.
   - Windows hosts, where Rancher Desktop's K3s gives pods no GPU.
 - **The gateway's added latency on the GPU path,** and its capacity: concurrent streams and TLS handshakes.
-- **Agent workspaces on a Strix Halo:** a workspace's memory, CPU use, and start time, Coder's own footprint beside the engines, and Claude Code in a workspace, through the gateway, on the GPU.
+- **Agent workspaces on a Strix Halo:** a workspace's memory, CPU use, and start time, and Coder's own footprint beside the engines.
 - **Real agents beside an engine:** every agent load here is synthetic.
 - **How many people one host serves:** no public trace gives a team's arrivals or how many requests one person has in flight, and we measured one request at a time per engine. Nor chat's time between tokens while agents re-read their prompts. Public traces with prefix hashes, such as FreeInference's, would allow a replay.
 - **Models larger than Qwen3-30B-A3B,** except Qwen3.6-35B-A3B and gpt-oss-120b in the Claude Code tasks, and a GTT cap raised above 62.5 GiB.
