@@ -90,7 +90,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo \
             docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 .github/scripts/*.sh
+            docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 .github/scripts/*.sh tests/e2e/workspace/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline .
 
@@ -266,7 +266,7 @@ jobs:
           # K3s's built-in ServiceLB serves the gateway at the host's address, as the README installs it.
           load-balancer: "true"
 
-      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+      - name: Agents hosted by Coder, as the agents playbook sets them up
         uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
         timeout-minutes: 20
         with:
@@ -369,7 +369,7 @@ jobs:
         uses: ./.github/actions/e2e-cpu # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
         timeout-minutes: 20
 
-      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+      - name: Agents hosted by Coder, as the agents playbook sets them up
         uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
         timeout-minutes: 20
 
@@ -441,7 +441,7 @@ jobs:
           kubectl -n lemonade wait --for=condition=Ready certificate/lemonade-gateway-tls --timeout=1m
           [ "$(kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.metadata.annotations.cert-manager\.io/certificate-name}')" = lemonade-gateway-tls ]
 
-      - name: Claude Code hosted by Coder, as the agents playbook sets it up
+      - name: Agents hosted by Coder, as the agents playbook sets them up
         uses: ./.github/actions/coder # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
         timeout-minutes: 20
         with:

@@ -1,5 +1,5 @@
-name: Claude Code hosted by Coder
-description: Once the end-to-end tests are done, give lemon8s an engine for agents, set up Coder as the agents playbook does, and check that Claude Code in a workspace answers through the gateway and reaches nothing else.
+name: Agents hosted by Coder
+description: Once the end-to-end tests are done, give lemon8s an engine for agents and set up Coder as the agents playbook does. Then, from a workspace with the template's variables and a person's key, check that a streamed Messages API request with a tool, as an agent sends it, gets its answer through the gateway, and that nothing else is reachable. CI doesn't build or run Claude Code; a small image of its own, in tests/e2e/workspace, stands in for it.
 
 inputs:
   flavor:
@@ -15,13 +15,13 @@ runs:
         FLAVOR: ${{ inputs.flavor }}
       run: |
         if [ "$RUNNER_OS" = Windows ]; then
-          nerdctl --namespace k8s.io build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code
+          nerdctl --namespace k8s.io build -t lemon8s-workspace-check:ci tests/e2e/workspace
         else
-          docker build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code
-          bash .github/scripts/load-image.sh "$FLAVOR" lemon8s-claude-code:2.1.334
+          docker build -t lemon8s-workspace-check:ci tests/e2e/workspace
+          bash .github/scripts/load-image.sh "$FLAVOR" lemon8s-workspace-check:ci
         fi
 
-    - name: Serve the test model to agents from one public engine, with a context that holds Claude Code's prompt
+    - name: Serve the test model to agents from one public engine
       shell: bash
       run: |
         helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set engineParallel=1 \
@@ -88,19 +88,18 @@ runs:
           { echo "Coder didn't answer through the port-forward"; exit 1; }
         coder login http://localhost:8080 --first-user-username ana --first-user-email ana@example.com \
           --first-user-full-name Ana --first-user-password "$(openssl rand -hex 16)" --first-user-trial=false
-        coder templates push claude-code -d deploy/coder/template --variable model=Qwen3-0.6B --variable context_tokens=32768 --yes
+        coder templates push claude-code -d deploy/coder/template --variable image=lemon8s-workspace-check:ci \
+          --variable model=Qwen3-0.6B --variable context_tokens=32768 --yes
 
-    - name: In ana's workspace, Claude Code answers through the gateway, with the engine's context, and the internet and Lemonade are out of reach
+    - name: In ana's workspace, a streamed request with a tool gets its answer through the gateway, and the internet and Lemonade are out of reach
       shell: bash
       env:
         # Git Bash on Windows would rewrite the workspace's paths, such as /etc/lemon8s/ca.crt, as its own.
         MSYS_NO_PATHCONV: "1"
       run: |
         coder create --template claude-code ws --yes
-        answer=$(coder ssh ws -- 'claude -p "Reply with exactly one word: pong" --output-format json')
-        jq -c '{result, is_error, duration_api_ms, contextWindow: [.modelUsage[].contextWindow]}' <<< "$answer"
-        jq -e '(.result | ascii_downcase | gsub("[^a-z]"; "")) == "pong"' <<< "$answer"
-        jq -e '[.modelUsage[].contextWindow] == [32768]' <<< "$answer"
+        # Windows checks the script out with CRLF.
+        tr -d '\r' < tests/e2e/workspace/check-messages.sh | coder ssh ws -- sh -s
         lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
         gateway=$(coder ssh ws -- "curl -s -m 5 --cacert /etc/lemon8s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13308/readyz || true")
         internet=$(coder ssh ws -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")

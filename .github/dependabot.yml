@@ -43,6 +43,7 @@ updates:
     directories:
       - /deploy/coder
       - /deploy/coder/claude-code
+      - /tests/e2e/workspace
     schedule:
       interval: weekly
     cooldown:
