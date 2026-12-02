@@ -385,3 +385,54 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
     assert digests() == packed
     # Available stayed True throughout, so its transition time didn't move.
     assert available() == before
+
+
+def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
+    values = json.loads(
+        subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    models = [*values["models"], "Qwen3-Embedding-0.6B"]
+    engines = [
+        *values["engines"],
+        {
+            "name": "embed",
+            "model": "Qwen3-Embedding-0.6B",
+            "tags": [],
+            "ctxSize": 2048,
+            "host": "k3d-l8s-agent-1",
+        },
+    ]
+    subprocess.run(
+        [
+            "helm",
+            "-n",
+            "lemonade",
+            "upgrade",
+            "lemonade",
+            str(CHART),
+            "--reset-then-reuse-values",
+            "--timeout",
+            "20m",
+            "--set-json",
+            f"models={json.dumps(models)}",
+            "--set-json",
+            f"engines={json.dumps(engines)}",
+        ],
+        check=True,
+    )
+    kubectl("rollout", "status", "deploy/lemonade-k3d-l8s-agent-1", "--timeout=10m")
+    added = [
+        name
+        for name in available()
+        if name.startswith("lemonade-qwen3-embedding-0.6b-")
+    ]
+    assert len(added) == 1, available()
+    assert (available()[added[0]]["status"], available()[added[0]]["reason"]) == (
+        "True",
+        "InRegistry",
+    )

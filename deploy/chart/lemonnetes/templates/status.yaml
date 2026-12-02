@@ -1,7 +1,7 @@
-{{- /* With hosts, after the download and builds, a Job records on each Model whether the registry
-holds every image of it, as its Available condition, for kubectl and kube-state-metrics. It alone
-holds a token, which may only read and patch Models' status, and it reaches only zot and the API
-server. */}}
+{{- /* With hosts, after Helm has applied the Models and the download and builds have run, a Job
+records on each Model whether the registry holds every image of it, as its Available condition,
+for kubectl and kube-state-metrics. It alone holds a token, which may only read and patch Models'
+status, and it reaches only zot and the API server. */}}
 {{- if and .Values.hosts .Values.models }}
 {{- $served := list }}
 {{- range include "l8s.engines" . | fromJsonArray }}
@@ -15,7 +15,7 @@ metadata:
     {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 automountServiceAccountToken: false
@@ -28,7 +28,7 @@ metadata:
     {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 rules:
@@ -45,7 +45,7 @@ metadata:
     {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 roleRef:
@@ -65,7 +65,7 @@ metadata:
     {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
@@ -95,7 +95,7 @@ metadata:
     {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,pre-upgrade,pre-rollback
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "6"
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
@@ -147,10 +147,13 @@ spec:
                   status=False reason=NotInRegistry message="The registry lacks$missing."
                 fi
                 {{- /* The transition time moves only when the status does, as the condition convention has it. */}}
+                code=$(call -o /tmp/model.json -w '%{http_code}' "$api/$model/status") || [ "$code" = 404 ] ||
+                  { echo "l8s: the API server answered $code for Model $model"; exit 1; }
+                [ "$code" != 404 ] || { echo "l8s: Model $model isn't there, so nothing records it"; continue; }
                 read -r generation was since <<EOF
-              $(call "$api/$model/status" | perl -MJSON::PP -0777 -ne '$m = decode_json($_);
+              $(perl -MJSON::PP -0777 -ne '$m = decode_json($_);
                 ($c) = grep { $_->{type} eq "Available" } @{$m->{status}{conditions} // []};
-                print join(" ", $m->{metadata}{generation}, $c ? ($c->{status}, $c->{lastTransitionTime}) : ())')
+                print join(" ", $m->{metadata}{generation}, $c ? ($c->{status}, $c->{lastTransitionTime}) : ())' /tmp/model.json)
               EOF
                 [ "${was:-}" = "$status" ] || since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 call -X PATCH -H "Content-Type: application/apply-patch+yaml" \
@@ -170,7 +173,11 @@ spec:
             - name: token
               mountPath: /var/run/secrets/l8s
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: defaults
           configMap:
             name: {{ .Release.Name }}-download

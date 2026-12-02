@@ -209,6 +209,12 @@ tests:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "6"
       - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: post-install,post-upgrade,post-rollback
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'isn''t there, so nothing records it"; continue; \}'
+      - equal:
           path: spec.template.spec.automountServiceAccountToken
           value: false
       - contains:
