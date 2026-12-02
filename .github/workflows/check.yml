@@ -67,6 +67,7 @@ jobs:
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
           helm lint --strict deploy/chart/lemonnetes -f "$every"
+          helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --kube-version "${K3S_VERSION%%+*}"
           # Catalog entries join models after the schema checks values, so each goes through it here.
           catalog=$(docker run --rm -i docker.io/mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2 -o=json -I=0 .models < deploy/chart/lemonnetes/catalog.yaml)
           helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set "deviceGroups={992}" \
@@ -75,6 +76,8 @@ jobs:
             helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
+            echo ---
+            helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --kube-version "${K3S_VERSION%%+*}"
           } > "$RUNNER_TEMP/chart.yaml"
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -

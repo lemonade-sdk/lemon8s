@@ -1,0 +1,136 @@
+suite: several hosts' refusals
+templates:
+  - deployment.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+capabilities:
+  majorVersion: "1"
+  minorVersion: "37"
+values:
+  - hosts-values.yaml
+tests:
+  - it: refuses an engine with no host
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine qwen-a needs a host, one of hosts' nodes"
+
+  - it: refuses an engine on a host not in hosts
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine qwen-a's host host-c isn't in hosts"
+
+  - it: refuses an engine that names a host without hosts
+    template: deployment.yaml
+    set:
+      hosts: []
+      node: node-a
+      deviceGroups: [992]
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine qwen-a names a host, so list it in hosts"
+
+  - it: refuses a host listed twice
+    template: deployment.yaml
+    set:
+      hosts:
+        - {node: host-a, devices: null}
+        - {node: host-a, devices: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: hosts lists host-a twice
+
+  - it: refuses a backend whose build needs the host's devices to install
+    template: deployment.yaml
+    set:
+      backend: rocm
+      hosts:
+        - {node: host-a, devices: null}
+        - {node: host-b, devices: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host host-a's backend is rocm: hosts take vulkan or cpu"
+
+  - it: refuses a model that sets its own llama.cpp backend
+    template: deployment.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          recipeOptions: {llamacpp_backend: rocm}
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B sets llamacpp_backend, but with hosts each host's backend sets it"
+
+  - it: refuses a host's devices without its groups
+    template: deployment.yaml
+    set:
+      hosts:
+        - {node: host-a, devices: {amd.com/gpu: 1}}
+        - {node: host-b, devices: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: "set host host-a's deviceGroups"
+
+  - it: refuses a recipe other than llamacpp
+    template: deployment.yaml
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: vllm
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B's recipe is vllm, but hosts serve llamacpp models only"
+
+  - it: refuses hosts without the registry's address
+    template: deployment.yaml
+    set:
+      registry.address: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "with hosts, set registry.address"
+
+  - it: refuses hosts without the server's node
+    template: deployment.yaml
+    set:
+      node: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "with hosts, set node to the server's Node"
+
+  - it: refuses hosts without the gateway
+    template: deployment.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "hosts needs the gateway"
+
+  - it: refuses hosts on Kubernetes 1.35, which has no image volumes by default
+    template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "35"
+    asserts:
+      - failedTemplate:
+          errorPattern: "image volumes, which need Kubernetes 1.36 or later"

@@ -99,8 +99,100 @@ supplementalGroups:
 {{- end }}
 {{- end }}
 
-{{- /* Where Lemonade's pod runs, and the download Job's pod beside it, on the node that holds the volume. */}}
+{{- /* Each Lemonade the chart runs, as JSON: with hosts, one per host, holding only that host's
+engines; otherwise the one on node, holding every engine. */}}
+{{- define "l8s.lemonades" -}}
+{{- $engines := include "l8s.engines" . | fromJsonArray }}
+{{- $lemonades := list }}
+{{- if not .Values.hosts }}
+{{- range $engines }}
+{{- if .host }}
+{{- fail (printf "engine %s names a host, so list it in hosts" .name) }}
+{{- end }}
+{{- end }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" (include "l8s.node" .) "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "engines" $engines) }}
+{{- else }}
+{{- if not .Values.gateway.enabled }}
+{{- fail "hosts needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
+{{- end }}
+{{- if not .Values.node }}
+{{- fail "with hosts, set node to the server's Node, where the download Job and the registry run" }}
+{{- end }}
+{{- if semverCompare "<1.36.0-0" .Capabilities.KubeVersion.Version }}
+{{- fail (printf "hosts mount models as image volumes, which need Kubernetes 1.36 or later; this cluster runs %s" .Capabilities.KubeVersion.Version) }}
+{{- end }}
+{{- if not .Values.registry.address }}
+{{- fail "with hosts, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
+{{- end }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- if ne .recipe "llamacpp" }}
+{{- fail (printf "model %s's recipe is %s, but hosts serve llamacpp models only, for now" .name .recipe) }}
+{{- end }}
+{{- if ne (get (.recipeOptions | default dict) "llamacpp_backend" | default "auto") "auto" }}
+{{- fail (printf "model %s sets llamacpp_backend, but with hosts each host's backend sets it" .name) }}
+{{- end }}
+{{- end }}
+{{- $nodes := dict }}
+{{- range .Values.hosts }}
+{{- if hasKey $nodes .node }}
+{{- fail (printf "hosts lists %s twice" .node) }}
+{{- end }}
+{{- $_ := set $nodes .node true }}
+{{- end }}
+{{- range $engines }}
+{{- if not .host }}
+{{- fail (printf "engine %s needs a host, one of hosts' nodes" .name) }}
+{{- end }}
+{{- if not (hasKey $nodes .host) }}
+{{- fail (printf "engine %s's host %s isn't in hosts" .name .host) }}
+{{- end }}
+{{- end }}
+{{- if not $engines }}
+{{- fail "with hosts, list engines, each with its host" }}
+{{- end }}
+{{- $names := dict }}
+{{- range $engines }}
+{{- if hasKey $names .name }}
+{{- fail (printf "engines lists %s twice" .name) }}
+{{- end }}
+{{- $_ := set $names .name true }}
+{{- end }}
+{{- range .Values.hosts }}
+{{- $host := .node }}
+{{- $suffix := regexReplaceAll "[^a-z0-9-]+" (lower .node) "-" | trimAll "-" }}
+{{- $service := printf "%s-lemonade-%s" $.Release.Name $suffix }}
+{{- if gt (len $service) 63 }}
+{{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" .node $service) }}
+{{- end }}
+{{- $devices := dict }}
+{{- range $name, $count := .devices }}
+{{- if $count }}
+{{- $_ := set $devices $name $count }}
+{{- end }}
+{{- end }}
+{{- if and $devices (kindIs "invalid" .deviceGroups) }}
+{{- fail (printf "set host %s's deviceGroups to the groups that may open its devices, such as its render group from getent group render | cut -d: -f3, or [] if they need none" .node) }}
+{{- end }}
+{{- $backend := .backend | default $.Values.backend }}
+{{- if not (has $backend (list "vulkan" "cpu")) }}
+{{- fail (printf "host %s's backend is %s: hosts take vulkan or cpu, whose builds the download Job installs without the host's devices" .node $backend) }}
+{{- end }}
+{{- $on := list }}
+{{- range $engines }}
+{{- if eq .host $host }}
+{{- $on = append $on . }}
+{{- end }}
+{{- end }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "engines" $on) }}
+{{- end }}
+{{- end }}
+{{- toJson $lemonades }}
+{{- end }}
+
+{{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
 {{- define "l8s.placement" -}}
+{{- $node := index . 1 }}
+{{- with index . 0 }}
 {{- with .Values.nodeSelector }}
 nodeSelector:
   {{- toYaml . | nindent 2 }}
@@ -110,7 +202,7 @@ tolerations:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- $affinity := deepCopy (.Values.affinity | default dict) }}
-{{- with include "l8s.node" . }}
+{{- with $node }}
 {{- /* By the Node's name, not a label: each of the affinity's own terms must also hold. */}}
 {{- $pin := dict "key" "metadata.name" "operator" "In" "values" (list .) }}
 {{- $nodeAffinity := $affinity.nodeAffinity | default dict }}
@@ -126,6 +218,7 @@ tolerations:
 {{- with $affinity }}
 affinity:
   {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -287,7 +380,7 @@ makes a new engine, and data of one label never reaches an engine that held anot
 {{- $engine := index . 1 }}
 {{- $model := include "l8s.modelObject" (list $root $engine.model) }}
 {{- $label := list ($engine.tags | default list | uniq | sortAlpha) (include "l8s.approvedFor" (list $root $engine.model) | fromJsonArray) | toJson }}
-{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" (include "l8s.node" $root) $model $label) | trunc 8) }}
+{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" ($engine.host | default (include "l8s.node" $root)) $model $label) | trunc 8) }}
 {{- end }}
 
 {{- define "l8s.tlsSource" -}}
@@ -324,18 +417,20 @@ makes a new engine, and data of one label never reaches an engine that held anot
 {{- /* Lemonade's settings, and the files the download Job reads, as JSON: each model and engine
 in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- define "l8s.files" -}}
-{{- if hasKey (.Values.settings | default dict) "port" }}
+{{- $root := .root }}
+{{- if hasKey ($root.Values.settings | default dict) "port" }}
 {{- fail "settings.port would move Lemonade off the port the pod serves; set service.port instead" }}
 {{- end }}
-{{- if hasKey (.Values.settings | default dict) "offline" }}
+{{- if hasKey ($root.Values.settings | default dict) "offline" }}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
-{{- $defaults := mergeOverwrite (deepCopy (.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .Values.backend)) }}
-{{- $declaredEngines := include "l8s.engines" . | fromJsonArray }}
-{{- if and $declaredEngines (not (hasKey (.Values.settings | default dict) "max_loaded_models")) }}
+{{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- $declaredEngines := .engines }}
+{{- if and $declaredEngines (not (hasKey ($root.Values.settings | default dict) "max_loaded_models")) }}
 {{- $_ := set $defaults "max_loaded_models" (len $declaredEngines) }}
 {{- end }}
-{{- $declared := include "l8s.models" . | fromJsonArray }}
+{{- $declared := include "l8s.models" $root | fromJsonArray }}
+{{- $only := .only }}
 {{- $names := dict }}
 {{- $models := dict }}
 {{- range $declared }}
@@ -356,11 +451,12 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- end }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
-{{- if .Values.models }}
+{{- if $root.Values.models }}
 {{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
 {{- end }}
 {{- $pinned := list }}
 {{- range $i, $model := $declared }}
+{{- if or (kindIs "invalid" $only) (has $model.name $only) }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
 {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
@@ -385,6 +481,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end }}
 {{- range $i, $engine := $declaredEngines }}
 {{- $model := index $models $engine.model }}
 {{- $checkpoints := dict }}
@@ -403,13 +500,13 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which engines run without (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
-{{- $slots := printf "--parallel %d" (int $.Values.engineParallel) }}
+{{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
 {{- $cache := "--cache-ram 0 --no-cache-idle-slots" }}
-{{- $_ := set $options "ctx_size" (mul $engine.ctxSize $.Values.engineParallel) }}
+{{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
 {{- $_ := set $options $argsOption (join " " (compact (list $args $cache $slots))) }}
 {{- end }}
-{{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $ $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
+{{- $definition := dict "model_name" (printf "user.%s" (include "l8s.deploymentObject" (list $root $engine))) "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
 {{- $_ := set $definition "source" . }}
 {{- end }}
@@ -418,7 +515,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- $_ := set $files (printf "engine-%d.json" $i) (printf "%s\n" ($definition | toPrettyJson)) }}
 {{- end }}
-{{- if .Values.models }}
+{{- if $root.Values.models }}
 {{- $_ := set $files "models.txt" (join "" $pinned) }}
 {{- end }}
 {{- toJson $files }}
@@ -452,4 +549,50 @@ while read -r id role pins; do
     exit 2
   }
 done < /etc/lemonade/models.txt
+{{- end }}
+
+{{- /* With hosts, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
+repository, holding every pinned file of it that a model declares, at the cache's layout and
+tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's image. */}}
+{{- define "l8s.images" -}}
+{{- $repos := dict }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- range $role, $checkpoint := .checkpoints }}
+{{- $repo := first (splitList ":" $checkpoint.checkpoint) }}
+{{- $files := get $repos $repo | default dict }}
+{{- range $path, $sha256 := $checkpoint.files }}
+{{- $_ := set $files $path $sha256 }}
+{{- end }}
+{{- $_ := set $repos $repo $files }}
+{{- end }}
+{{- end }}
+{{- $models := dict }}
+{{- range $repo, $files := $repos }}
+{{- $pins := list }}
+{{- range $path, $sha256 := $files }}
+{{- $pins = append $pins (printf "%s  %s\n" $sha256 $path) }}
+{{- end }}
+{{- $_ := set $models $repo (dict "ref" (printf "%s/l8s/models/%s:%s" $.Values.registry.address (lower $repo) (sha256sum (join "" $pins))) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
+{{- end }}
+{{- $builds := dict }}
+{{- range $.Values.hosts }}
+{{- $backend := .backend | default $.Values.backend }}
+{{- $_ := set $builds $backend (printf "%s/l8s/builds/llamacpp/%s:%s" $.Values.registry.address $backend (sha256sum $.Values.image)) }}
+{{- end }}
+{{- toJson (dict "models" $models "builds" $builds) }}
+{{- end }}
+
+{{- /* A host's models, by repository, and its llama.cpp build, mounted read-only where Lemonade looks for them. */}}
+{{- define "l8s.imageMounts" -}}
+{{- $repos := index . 0 }}
+{{- range $j, $repo := keys $repos | sortAlpha }}
+- name: model-{{ $j }}
+  mountPath: /var/lib/lemonade/.cache/huggingface/hub/{{ (get $repos $repo).dir }}
+  subPath: {{ (get $repos $repo).dir }}
+  readOnly: true
+{{- end }}
+- name: build
+  mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp/{{ index . 1 }}
+  subPath: {{ index . 1 }}
+  readOnly: true
 {{- end }}

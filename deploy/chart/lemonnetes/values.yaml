@@ -26,6 +26,8 @@ models: []
 #     model: Qwen3-0.6B
 #     tags: [finance]
 #     ctxSize: 8192
+# With hosts, each engine also names its host, by node, and a label served on two hosts takes
+# two engines; the gateway sends each key's requests to the same one while it has room.
 engines: []
 
 # Requests each engine works on at once: the gateway sends each engine this many, and a llamacpp
@@ -44,8 +46,24 @@ engineMemoryMiB: 1024
 priority: 100000
 
 # The Node Lemonade runs on, from `kubectl get nodes`, where each engine is placed. Empty: with
-# the gateway, the cluster's only Node, read at install.
+# the gateway, the cluster's only Node, read at install. With hosts, the server's Node, where the
+# download Job and the registry run.
 node: ""
+
+# Several hosts in one cluster, each with a Lemonade of its own for the engines that name it. The
+# download Job packs each model and llama.cpp build as an image in the registry, and each host
+# mounts them read-only, pulling from other hosts first. Needs Kubernetes 1.36 or later, the
+# gateway, and llamacpp models only. Empty: one host, on node, with models on its volume.
+#   - node: workstation-1
+#     backend: vulkan        # or cpu; the top-level backend by default
+#     devices:
+#       amd.com/gpu: 1
+#     deviceGroups: [992]    # the host's render group
+hosts: []
+
+registry:
+  # With hosts, the registry's address, host:port, as every node's registries.yaml names it.
+  address: ""
 
 gateway:
   # Serve Lemonade through the gateway: HTTPS, a key per person, and engines by tags of data.
