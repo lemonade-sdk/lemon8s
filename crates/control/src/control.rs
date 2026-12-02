@@ -813,6 +813,18 @@ impl Control {
         self.current().ok().map(|()| self.inner.stores.users.len())
     }
 
+    /// The engines the caches accept, by name, with the label of the keys each serves, for the
+    /// gateway's metrics, or `None` while the caches can't be decided from.
+    pub fn engine_labels(&self) -> Option<Vec<(String, Label)>> {
+        self.current().ok()?;
+        Some(
+            self.engines(|_| true)
+                .into_iter()
+                .map(|(engine, _)| (engine.name, engine.label))
+                .collect(),
+        )
+    }
+
     /// How many sessions the cache holds, as `users` counts `User`s: `l8s_sessions`.
     pub fn sessions(&self) -> Option<usize> {
         self.current()

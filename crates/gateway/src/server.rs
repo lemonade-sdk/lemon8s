@@ -1,7 +1,7 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ use tokio::time::{Instant, Sleep};
 
 use crate::fields::{self, Route, Usage};
 use crate::label;
-use crate::metrics::Metrics;
+use crate::metrics::{EngineLoad, MODELS, Metrics};
 use crate::refusal::Refusal;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -206,23 +206,34 @@ impl Gateway {
         if request.method() != Method::GET || request.uri().path() != "/metrics" {
             return full(StatusCode::NOT_FOUND, "text/plain", "not found");
         }
-        let engines: Vec<(String, usize, usize)> = self
-            .engines
-            .lock()
+        let reported: BTreeMap<String, String> = self
+            .control
+            .engine_labels()
+            .unwrap_or_default()
             .iter()
-            .map(|(engine, (admitted, running))| {
-                let running = self.engine_parallel - running.available_permits();
-                let held = self.engine_parallel + ENGINE_WAITING - admitted.available_permits();
-                (engine.clone(), running, held.saturating_sub(running))
+            .map(|(engine, label)| (engine.clone(), label::tags(label)))
+            .collect();
+        let mut loads: BTreeMap<String, (usize, usize)> = reported
+            .keys()
+            .map(|engine| (engine.clone(), (0, 0)))
+            .collect();
+        for (engine, (admitted, running)) in self.engines.lock().iter() {
+            let running = self.engine_parallel - running.available_permits();
+            let held = self.engine_parallel + ENGINE_WAITING - admitted.available_permits();
+            loads.insert(engine.clone(), (running, held.saturating_sub(running)));
+        }
+        let engines: Vec<EngineLoad> = loads
+            .iter()
+            .map(|(engine, (running, waiting))| EngineLoad {
+                name: engine,
+                tags: reported.get(engine).map(String::as_str),
+                running: *running,
+                waiting: *waiting,
             })
             .collect();
-        let text = self.metrics.encode(
-            engines
-                .iter()
-                .map(|(engine, running, waiting)| (engine.as_str(), *running, *waiting)),
-            self.control.users(),
-            self.control.sessions(),
-        );
+        let text = self
+            .metrics
+            .encode(&engines, self.control.users(), self.control.sessions());
         full(
             StatusCode::OK,
             "application/openmetrics-text; version=1.0.0; charset=utf-8",
@@ -286,7 +297,7 @@ impl Gateway {
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(KeyHash::of);
-        let name = route.map_or("models", Route::as_str);
+        let name = route.map_or(MODELS, Route::as_str);
         // A caller without a valid key gets its refusal and loses the connection.
         let unauthenticated = |refusal: &Refusal| {
             self.metrics.request(name, "", refusal.code);
@@ -303,11 +314,7 @@ impl Gateway {
             Ok(label) => label,
             Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
-        let tags = label
-            .compartments()
-            .map(policy::Compartment::as_str)
-            .collect::<Vec<_>>()
-            .join(",");
+        let tags = label::tags(&label);
         let answered = match route {
             None => self
                 .models(&key)
@@ -1313,6 +1320,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
+        for (control, engines) in [(unlisted(), false), (control().0, true)] {
+            let gateway = Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                Box::new(|_| String::new()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            );
+            let response = gateway.metrics(
+                &Request::get("/metrics")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            for sample in [
+                r#"l8s_gateway_first_token_seconds_count{kind="agent"} 0"#,
+                r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
+            ] {
+                assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
+            }
+            for sample in [
+                r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 0"#,
+                r#"l8s_gateway_requests_total{route="responses",tags="finance",outcome="ok"} 0"#,
+                r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok"} 0"#,
+                r#"l8s_gateway_requests_total{route="models",tags="finance",outcome="ok"} 0"#,
+                r#"l8s_gateway_tokens_total{engine="engine-finance",kind="prompt"} 0"#,
+                r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 0"#,
+                r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
+                r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+            ] {
+                assert_eq!(
+                    text.lines().any(|line| line == sample),
+                    engines,
+                    "{sample}\n{text}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_key() {
         let (control, _sessions) = control();
         let (gateway, engine) = gateway_and_engine(control).await;
@@ -1388,6 +1438,7 @@ mod tests {
             r#"l8s_gateway_tokens_total{engine="engine-finance",kind="prompt"} 17"#,
             r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 10"#,
             r#"l8s_gateway_first_token_seconds_count{kind="agent"} 1"#,
+            r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
             "l8s_users 1",
@@ -1395,7 +1446,6 @@ mod tests {
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
         }
-        assert!(!text.contains(r#"kind="chat""#), "{text}");
         let dashboard = include_str!("../../../deploy/chart/lemonnetes/files/dashboard.yaml");
         for queried in dashboard
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
