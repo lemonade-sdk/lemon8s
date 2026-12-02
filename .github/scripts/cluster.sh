@@ -15,7 +15,7 @@ else
       ;;
   esac
   RUNNER_TEMP=$(mktemp -d)
-  kubeconfig=${KUBECONFIG:-$RUNNER_TEMP/kubeconfig}
+  kubeconfig=$RUNNER_TEMP/kubeconfig
 fi
 bin=$RUNNER_TEMP/bin
 mkdir -p "$bin" "$(dirname "$kubeconfig")"
