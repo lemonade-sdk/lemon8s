@@ -218,7 +218,7 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
    kubectl -n lemonade rollout status deploy/lemonade-gateway
    ```
 
-   The chart places Lemonade and its engines on the cluster's only Node, or on `node` when the cluster has more than one. The certificate names the addresses apps reach the gateway at: with neither `tls.ipAddresses` nor `tls.dnsNames` set, the node's InternalIP, where K3s's ServiceLB serves it.
+   The chart places Lemonade and its engines on the cluster's only Node, or on `node` when the cluster has more than one. The certificate names the addresses apps reach the gateway at: with neither `tls.ipAddresses` nor `tls.dnsNames` set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it.
 
    One gateway runs per namespace: control reads every engine in it, so a second release there refuses to install.
 

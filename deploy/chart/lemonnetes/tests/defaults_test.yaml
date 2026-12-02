@@ -84,3 +84,27 @@ tests:
       - equal:
           path: metadata.annotations["l8s.io/names"]
           value: 771f4ff04cdb5130907d3b5be22121d955894a0c731eef365ba69ef659f07d85
+
+  - it: names the node's ExternalIP too, which K3s's ServiceLB serves at when the node has one
+    template: tls.yaml
+    set:
+      node: ""
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-b}
+          status:
+            addresses:
+              - {type: InternalIP, address: 192.0.2.7}
+              - {type: ExternalIP, address: 198.51.100.7}
+              - {type: Hostname, address: node-b}
+    asserts:
+      # The SHA-256 of {"dnsNames":["lemonade","lemonade.lemonade","lemonade.lemonade.svc","localhost"],"ipAddresses":["127.0.0.1","192.0.2.7","198.51.100.7"]}.
+      - equal:
+          path: metadata.annotations["l8s.io/names"]
+          value: e24166386c624cea8a363bdc3f4d295b13f9f1589f27ccae275a03e99f6b1b9b

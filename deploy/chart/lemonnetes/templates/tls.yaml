@@ -8,7 +8,7 @@
 {{- if not (or $ipAddresses .Values.tls.dnsNames) }}
 {{- with include "l8s.node" . }}
 {{- range dig "status" "addresses" list (lookup "v1" "Node" "" .) }}
-{{- if eq .type "InternalIP" }}
+{{- if has .type (list "InternalIP" "ExternalIP") }}
 {{- $ipAddresses = append $ipAddresses .address }}
 {{- end }}
 {{- end }}

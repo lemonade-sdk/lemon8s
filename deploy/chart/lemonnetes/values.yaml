@@ -88,7 +88,7 @@ tls:
   # A kubernetes.io/tls Secret of your own, with tls.crt, tls.key, and ca.crt.
   existingSecret: ""
   # Names and IP addresses apps reach the gateway at, such as the host's, for the certificate.
-  # With neither, the node's InternalIP, read at install.
+  # With neither, the node's InternalIP and ExternalIP, read at install.
   dnsNames: []
   ipAddresses: []
 
