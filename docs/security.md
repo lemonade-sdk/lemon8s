@@ -23,7 +23,7 @@ This page states what lemon8s's first release protects, from whom, what it trust
 | **Credentials:** people's keys, Lemonade's key, the gateway's CA and TLS key, and service account tokens | People's keys only as SHA-256 hashes, each a Session's name in etcd; Lemonade's key in a Secret, held by the gateway, and by Prometheus if its PodMonitor is on; a workspace's key in its Secret and its container | A key in plaintext only on its client, in its workspace, and, once, on the issuing operator's terminal |
 | **Policy:** Users, Sessions, Models, and ModelDeployments, and the audit trail | Objects in etcd; audit lines on stdout and in the API server's audit log | Admins and operators, through Kubernetes RBAC; control reads them |
 | **Availability:** the front door, people's response times, and a workstation owner's own use | The gateway, one replica; the engines' slots and the GPU's memory; the host's CPU | Everyone with a key, and the owner |
-| **Integrity of models and software** | Model files pinned by SHA-256; images by digest | Changed only by the download Job, the release workflow, and admins |
+| **Integrity of models and software** | Model files pinned by SHA-256, except on the `vllm` and `flm` recipes, which approve a model name; images by digest | Changed only by the download Job, the release workflow, and admins |
 | **Agents' workspaces** | A persistent volume per workspace | The workspace's agent; Coder |
 | **A workstation owner's own data:** home directory, SSH keys, and VPN credentials | On the host, outside every pod | The owner; cluster admins; any pod that escapes |
 
@@ -81,7 +81,7 @@ flowchart LR
 
 | # | Boundary | Enforced by | Status |
 |---|---|---|---|
-| 1 | Clients and the gateway | TLS limited to the gateway's names; a key per person, stored as its hash; field allowlists per route; caps before the key is checked; only `invalid_api_key` to an unauthenticated caller | On main |
+| 1 | Clients and the gateway | TLS limited to the gateway's names; a key per person, stored as its hash, sent as `Authorization: Bearer` or, once planned work lands, `x-api-key`; operator fields and cache and slot controls refused on every route; caps before the key is checked; only `invalid_api_key` to an unauthenticated caller | On main |
 | 2 | Control and the API server | Control's RBAC; decisions from watched caches; refusing everything within 80 s of a stalled or failed watch | On main |
 | 3 | The gateway and Lemonade | A NetworkPolicy that admits only the gateway; one Lemonade key per install; exact-label routing | On main |
 | 4 | Engines of different labels in the Lemonade pod | A process per engine, and nothing else: same uid, environment, and network namespace | On main |
@@ -119,7 +119,7 @@ Each row gives the first release's mitigation, what remains, and the roadmap ent
 | **Reading workspaces' keys through Coder** | Coder's ServiceAccount limited to the workspace namespace (planned) | Coder's control plane, and anyone who can edit templates, can mount any Secret in the workspace namespace, so can read every workspace's key. No signatures or attestations for Coder's chart and images were found (checked 2026-12-01) | — |
 | **Compromising the gateway,** which carries every label in flight | Rust; caps before a key is checked; dependencies checked by `cargo deny`; egress limited to cluster DNS, Lemonade, and the API server (on main) | A compromised gateway reads every label's conversations in flight and holds Lemonade's key. **Stated risk:** it can send data out in DNS lookups | [The DNS allowlist](proposals/dns-allowlist.md) |
 | **Lemonade's key through monitoring** | The PodMonitor is off by default (on main) | With it on, Prometheus holds Lemonade's key, which can call Lemonade's API, and its NetworkPolicy opens Lemonade's whole port to Prometheus | — |
-| **Tampered models, engine builds, or images** | Images by digest; every model file pinned by SHA-256 and checked at every pod start; only the download Job reaches the internet (planned); releases attested, with SBOMs, Trivy scans, and zizmor (on main) | Lemonade's server image is unsigned and its engine builds carry no published hash, so their pins rest on the first download | — |
+| **Tampered models, engine builds, or images** | Images by digest; every model file pinned by SHA-256 and checked at every pod start; only the download Job reaches the internet (planned); releases attested, with SBOMs, Trivy scans, and zizmor (on main) | Lemonade's server image is unsigned and its engine builds carry no published hash, so their pins rest on the first download. **Stated risk:** models on the `vllm` and `flm` recipes are approved by name, not by pinned files, so they load whatever files their source serves under that name at download time; `flm` isn't tested | — |
 | **The host's owner reading or altering what it serves** | None: if the host is a workstation, its owner is a cluster admin in effect | Accepted, as an assumption above | [Several hosts](proposals/several-hosts.md) serve a label only on workstations whose owners are cleared for it |
 | **Traffic metadata.** Published: from TLS record sizes and timing, Whisper Leak classified chat topics at often over 98% AUPRC across 28 models (arXiv 2511.03675, by its authors) | TLS (on main) | Sizes and timing of streamed answers; the leak on lemon8s's own streams isn't measured | [Padding for streamed answers](../ROADMAP.md#padding-for-streamed-answers) |
 | **Tampering with or denying the audit trail** | Content-free audit lines and the API server's audit log, shipped off the host by the cluster's log collector (on main) | Without an off-host collector, the host's root can alter the log. Whether every decision writes a line isn't checked | — |
@@ -145,6 +145,7 @@ Each row gives the first release's mitigation, what remains, and the roadmap ent
 | An engine past the GPU's memory spills silently, and an OOM kill in the Lemonade pod ends every engine | [GPU memory that Kubernetes counts](proposals/gpu-memory-ledger.md) |
 | The owner's desktop is protected only once the owner applies the documented CPU weight | [Several hosts](proposals/several-hosts.md), whose join writes it |
 | A pasted image reaches the engine's image decoding; a text-only model answers it with an HTTP 500 | None yet |
+| Models on the `vllm` and `flm` recipes are approved by name, not by pinned files | None yet |
 | A clock step on the host expires or revives Sessions | None designed |
 
 **Accepted,** in every release:

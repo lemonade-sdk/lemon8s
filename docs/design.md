@@ -129,13 +129,15 @@ ROCm engines are allowed, with two costs that [security.md](security.md) states:
 Lemonade serves models through recipes, such as llama.cpp, vLLM, and FastFlowLM on the NPU. lemon8s's models schema accepts every recipe Lemonade serves on Linux in a pod. Two are checked before the first release: llama.cpp, in CI on the CPU and on a Strix Halo with Vulkan and ROCm, and vLLM on ROCm, on a Strix Halo. The docs list every other recipe as untested until it passes these checks, each after the release:
 1. each registered name runs in its own process;
 2. GPU local memory is cleared between processes on its back end, or the gap is stated;
-3. its files are pinned and checked, as for llama.cpp models;
+3. its files are pinned and checked, as for llama.cpp models, or the gap is stated;
 4. for llama.cpp, the cache flags above.
 
 Separation between labels rests on a process per registered name, which is measured for llama.cpp only. Three limits come from Lemonade's source, read on 2026-12-01:
 - `/v1/messages` works for the recipes that implement chat completions (llamacpp, fastflowlm, vllm, ryzenai, halogen, and gufo), not for onnxruntime (a classifier), rocmfpx, trellis, or llamacpp-hrx.
 - Lemonade starts its container back ends (nathanw, halobox, DS4, Gufo, Halogen, and ROCm FPX) through the `docker` or `podman` CLI, which a restricted pod can't run.
 - Ryzen AI LLM runs on Windows only, where pods get no NPU.
+
+Models on the `vllm` and `flm` (FastFlowLM) recipes can't be pinned file by file yet, so the operator approves a model name, not fixed files, a risk [security.md](security.md) states. `flm` also needs the NPU device in the pod, and isn't tested.
 
 ### A fixed context per engine (on main)
 
@@ -196,7 +198,7 @@ The gateway's Service defaults to `LoadBalancer`, and the docs give a table of l
 
 ### A key per person (on main)
 
-A key is `l8s-` followed by 32 random bytes in hex. An operator runs `lemon8s session create` under their own Kubernetes credentials; it checks the label against the person's clearance, creates the Session, and prints the key once. lemon8s keeps only the key's SHA-256, as the Session's name. Lifetimes are capped install-wide, at 30 days by default. An admission policy lets only the `lemon8s:operators` group create Sessions, so the API server's audit log names who issued each key.
+A key is `l8s-` followed by 32 random bytes in hex. An operator runs `lemon8s session create` under their own Kubernetes credentials; it checks the label against the person's clearance, creates the Session, and prints the key once. lemon8s keeps only the key's SHA-256, as the Session's name. Clients send the key as `Authorization: Bearer`, and will also be able to send it as `x-api-key`, on every route (planned). Lifetimes are capped install-wide, at 30 days by default. An admission policy lets only the `lemon8s:operators` group create Sessions, so the API server's audit log names who issued each key.
 
 ### Routing by the key's exact label (on main)
 
@@ -204,15 +206,15 @@ For each request, control lists the ready engines whose label equals the key's l
 
 ### The routes (three on main, `/v1/messages` planned)
 
-The gateway serves chat completions, the model list, and the Responses API, and nothing else of Lemonade's API. `/v1/messages` comes next, passed to Lemonade's own converter, because Claude Code speaks only Anthropic's Messages API. Lemonade's converter maps Messages to chat completions and back, with tools, images, and streamed tool-call deltas. It drops `thinking`, `metadata`, and `context_management` with a warning, and ignores `cache_control`. The gateway passes image blocks through as Lemonade handles them. Lemonade drops images inside tool results, with a warning, so a Claude Code session survives reading an image file; it hands images in a person's own message to the engine, which reads them if the model has vision. So a pasted image reaches the engine's image decoding, a risk [security.md](security.md) states. A text-only model refuses it: a base64 image in a person's message to Qwen3-0.6B, through Lemonade 2026.48.3, got Lemonade's HTTP 500, "image input is not supported", with a hint to provide the model's `mmproj` file. A vision model declared with its `mmproj` file reads the image. Neither Lemonade nor the gateway serves `/v1/messages/count_tokens`, and Claude Code ran without it in the trial.
+The gateway serves chat completions, the model list, and the Responses API, and nothing else of Lemonade's API. `/v1/messages` comes next, because Claude Code speaks only Anthropic's Messages API. It's a pass-through, like chat completions: the gateway refuses the same fields as on every route ([below](#field-rules-per-route-on-main-changes-planned)), sets the model, and adds the label header. Everything else, including `thinking`, `cache_control`, `metadata`, blocks it doesn't know, such as documents, and images, goes to Lemonade, whose converter uses only what it names. The converter maps Messages to chat completions and back, with tools, images, and streamed tool-call deltas; it drops `thinking`, `metadata`, and `context_management` with a warning, and ignores `cache_control`. Lemonade drops images inside tool results, with a warning, so a Claude Code session survives reading an image file; it hands images in a person's own message to the engine, which reads them if the model has vision. So a pasted image reaches the engine's image decoding, a risk [security.md](security.md) states. A text-only model refuses it: a base64 image in a person's message to Qwen3-0.6B, through Lemonade 2026.48.3, got Lemonade's HTTP 500, "image input is not supported", with a hint to provide the model's `mmproj` file. A vision model declared with its `mmproj` file reads the image. Neither Lemonade nor the gateway serves `/v1/messages/count_tokens`, and Claude Code ran without it in the trial.
 
 llama.cpp has a Messages route of its own, but Lemonade's converter works for every recipe that implements chat completions, through one route.
 
 ### Field rules per route (on main; changes planned)
 
-Each route has an allowlist of fields. The gateway refuses the fields that belong to the operator (`ctx_size`, `n_ctx`, `lora`, and any field ending in `_args`), and `id_slot`, which picks an engine's slot. On the Responses API, it refuses references to stored responses and forces `store` off. Without an allowlist, every field a client sent reached llama-server's parser, and `ctx_size` reloads a model.
+On every route, the gateway refuses the top-level fields that belong to the operator (`ctx_size`, `n_ctx`, `lora`, and any field ending in `_args`), and `id_slot`, which picks an engine's slot, and passes every other field to Lemonade. Lemonade hands request fields on to the engine, so these would let a client steer it: `ctx_size`, for one, reloads a model. On the Responses API, the gateway also refuses references to stored responses and items, and forces `store` off.
 
-Planned: with the prompt cache shared within a label, the gateway also refuses a client's `cache_prompt` and `n_cache_reuse`, where on main it overwrites `cache_prompt` with `false`. On `/v1/messages`, it strips `cache_control`, `thinking`, and `metadata` instead of refusing them, since Claude Code sends them by default.
+Planned: with the prompt cache shared within a label, the gateway also refuses a client's `cache_prompt` and `n_cache_reuse`, where on main it overwrites `cache_prompt` with `false`. `/v1/messages` follows the same rules.
 
 ### The label on every answer (on main)
 
