@@ -151,8 +151,10 @@ metrics:
     labels: {}
   # The namespace your Prometheus runs in, and your Perses for the dashboard. With the gateway,
   # only pods there with prometheusLabels reach its own metrics, on port 13310 with no key:
-  # requests by route, tags, and outcome, tokens and requests by engine, time to first token, and
-  # the Users and sessions control knows, never naming a person, key, or request. At
+  # requests by route, tags, and outcome, tokens, requests, and waits by engine, time to first
+  # token and to the answer's end, request bodies held, whether control is current, the
+  # certificate's expiry, and the Users and sessions control knows, never naming a person, key,
+  # or request. At
   # /metrics/lemonade, it relays Lemonade's own, which it reads with the api-key, keeping only
   # the labels that name a model or an engine's kind.
   namespace: ""

@@ -241,12 +241,12 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 - **Evidence:** design analysis.
 - **Brought in by:** a client that needs HTTP/2, refusals flooding the log, or an answer seen running on after its client slept.
 
-### More gateway metrics
+### Timings in the audit line
 
-- **What it is:** the gateway's metrics, which count requests by tags and outcome, tokens and requests per engine, time to first token, and the Users and Sessions control knows, add how long requests wait for an engine and whether control's watch is current. Each request's audit line adds its duration, queue wait, and tokens.
-- **Why:** time to first token doesn't say how much of it a request spent waiting for a slot, and a stale watch shows only once requests fail.
+- **What it is:** each request's audit line adds its duration, its wait for an engine, and its tokens, which the gateway's metrics count only in totals.
+- **Why:** the metrics say how long requests wait and take, but not which request did, so a slow one can't be traced to its key or engine from the log.
 - **Evidence:** design analysis.
-- **Brought in by:** a first-token time over the chat target with no clear cause, or a stale watch found through failed requests.
+- **Brought in by:** a slow request reported by a person that the totals can't place.
 
 ### An outside security review
 

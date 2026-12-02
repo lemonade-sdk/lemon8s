@@ -498,6 +498,129 @@ spec:
                 spec:
                   query: "sum by (tags, outcome) (rate(l8s_gateway_requests_total[$__rate_interval]))"
                   seriesNameFormat: "{{tags}} {{outcome}}"
+    engine-wait:
+      kind: Panel
+      spec:
+        display:
+          name: Wait for an engine
+          description: "How long requests admitted to each engine waited for one of its slots, at the median (p50) and the 95th percentile (p95). A request that waits 30 s is refused as engine_busy instead."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: seconds
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "histogram_quantile(0.5, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[$__rate_interval])))"
+                  seriesNameFormat: "{{engine}} p50"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[$__rate_interval])))"
+                  seriesNameFormat: "{{engine}} p95"
+    duration:
+      kind: Panel
+      spec:
+        display:
+          name: Time to answer
+          description: "From a request's arrival at the gateway to the end of its engine's answer, by route, at the median (p50) and the 95th percentile (p95)."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: seconds
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "histogram_quantile(0.5, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[$__rate_interval])))"
+                  seriesNameFormat: "{{route}} p50"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "histogram_quantile(0.95, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[$__rate_interval])))"
+                  seriesNameFormat: "{{route}} p95"
+    control:
+      kind: Panel
+      spec:
+        display:
+          name: Control
+          description: "Whether control's watches of the API server are current enough to decide from. While they aren't, the gateway refuses every request."
+        plugin:
+          kind: StatChart
+          spec:
+            calculation: last-number
+            mappings:
+              - kind: Value
+                spec:
+                  value: "1"
+                  result:
+                    value: current
+                    color: "#2e7d32"
+              - kind: Value
+                spec:
+                  value: "0"
+                  result:
+                    value: "stale, refusing requests"
+                    color: "#c62828"
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "min(l8s_gateway_control_current)"
+    bodies:
+      kind: Panel
+      spec:
+        display:
+          name: Request bodies held
+          description: "Bytes of request bodies the gateway holds, twice each body's length, against its budget. A request that finds no room for 30 s is refused as gateway_busy."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: bytes
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max(l8s_gateway_bodies_held_bytes)"
+                  seriesNameFormat: held
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "max(l8s_gateway_body_budget_bytes)"
+                  seriesNameFormat: budget
     loaded-models:
       kind: Panel
       spec:
@@ -787,6 +910,30 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/requests"
+          - x: 0
+            "y": 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/engine-wait"
+          - x: 12
+            "y": 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/duration"
+          - x: 0
+            "y": 24
+            width: 6
+            height: 8
+            content:
+              "$ref": "#/spec/panels/control"
+          - x: 6
+            "y": 24
+            width: 18
+            height: 8
+            content:
+              "$ref": "#/spec/panels/bodies"
     - kind: Grid
       spec:
         display:

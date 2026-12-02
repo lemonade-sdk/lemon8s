@@ -120,7 +120,7 @@ tests:
                 - targetLabel: job
                   replacement: lemonade/lemonade-lemonade
 
-  - it: alerts, with the monitor, when more than half of the Users go within an hour, and when the certificate nears its end
+  - it: alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
     set:
       gateway.enabled: true
       metrics.namespace: monitoring
@@ -145,6 +145,12 @@ tests:
       - equal:
           path: spec.groups[0].rules[1].alert
           value: L8sCertificateExpiring
+      - equal:
+          path: spec.groups[0].rules[2].alert
+          value: L8sControlStale
+      - equal:
+          path: spec.groups[0].rules[3].alert
+          value: L8sInvalidKeys
 
   - it: refuses the gateway's PodMonitor without Prometheus's namespace, which its NetworkPolicy admits
     set:

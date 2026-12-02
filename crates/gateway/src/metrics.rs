@@ -35,6 +35,16 @@ const FIRST_TOKEN_BUCKETS: [f64; 16] = [
     0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0,
 ];
 
+/// From a few milliseconds' wait for a slot to the 30 s after which a request is refused as busy.
+const ENGINE_WAIT_BUCKETS: [f64; 12] = [
+    0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0,
+];
+
+/// Up to the 10 minutes an answer that isn't streamed may take.
+const DURATION_BUCKETS: [f64; 14] = [
+    0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,
+];
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct Answered {
     route: &'static str,
@@ -59,6 +69,16 @@ struct Engine {
     state: &'static str,
 }
 
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct EngineName {
+    engine: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RouteName {
+    route: &'static str,
+}
+
 /// An engine at a scrape: the tags of the keys it serves, once control reports it, and its
 /// requests running and waiting.
 pub struct EngineLoad<'a> {
@@ -68,12 +88,30 @@ pub struct EngineLoad<'a> {
     pub waiting: usize,
 }
 
+/// What a scrape reads from the gateway's state.
+pub struct Scrape<'a> {
+    pub engines: &'a [EngineLoad<'a>],
+    /// Control's counts, `None` while it can't decide.
+    pub users: Option<usize>,
+    pub sessions: Option<usize>,
+    pub control_current: bool,
+    pub certificate_expires: Option<u64>,
+    /// Bytes of request bodies held against the budget, and the budget.
+    pub bodies_held: u64,
+    pub body_budget: u64,
+}
+
 pub struct Metrics {
     registry: Registry,
     requests: Family<Answered, Counter>,
     tokens: Family<Tokens, Counter>,
     first_token: Family<Client, Histogram, fn() -> Histogram>,
     engine_requests: Family<Engine, Gauge>,
+    engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
+    duration: Family<RouteName, Histogram, fn() -> Histogram>,
+    control_current: Gauge,
+    bodies_held: Gauge,
+    body_budget: Gauge,
     /// Control's counts, with no labels, and none while control can't decide.
     users: Family<[(&'static str, &'static str); 0], Gauge>,
     sessions: Family<[(&'static str, &'static str); 0], Gauge>,
@@ -87,10 +125,17 @@ impl Default for Metrics {
         let first_token: Family<Client, Histogram, fn() -> Histogram> =
             Family::new_with_constructor(|| Histogram::new(FIRST_TOKEN_BUCKETS));
         let engine_requests = Family::<Engine, Gauge>::default();
+        let engine_wait: Family<EngineName, Histogram, fn() -> Histogram> =
+            Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS));
+        let duration: Family<RouteName, Histogram, fn() -> Histogram> =
+            Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS));
         // At zero from the start, so a rate counts the first requests too.
         for kind in ["agent", "chat"] {
             drop(first_token.get_or_create(&Client { kind }));
         }
+        let control_current = Gauge::default();
+        let bodies_held = Gauge::default();
+        let body_budget = Gauge::default();
         let users = Family::default();
         let sessions = Family::default();
         let certificate_expires = Family::default();
@@ -124,6 +169,35 @@ impl Default for Metrics {
             engine_requests.clone(),
         );
         registry.register_with_unit(
+            "engine_wait",
+            "Time each request admitted to an engine waited for one of its slots",
+            Unit::Seconds,
+            engine_wait.clone(),
+        );
+        registry.register_with_unit(
+            "request_duration",
+            "Time from a request's arrival to the end of the answer its engine gave, by route",
+            Unit::Seconds,
+            duration.clone(),
+        );
+        registry.register(
+            "control_current",
+            "1 while control's watches are current enough to decide from, and 0 while it refuses every request",
+            control_current.clone(),
+        );
+        registry.register_with_unit(
+            "bodies_held",
+            "Bytes of request bodies held against the budget, twice each body's length, from before it's read until it's sent",
+            Unit::Bytes,
+            bodies_held.clone(),
+        );
+        registry.register_with_unit(
+            "body_budget",
+            "The bytes of request bodies the gateway holds at once, past which a request waits and then is refused as gateway_busy",
+            Unit::Bytes,
+            body_budget.clone(),
+        );
+        registry.register_with_unit(
             "certificate_expiration_timestamp",
             "When the certificate the gateway serves expires, in seconds since the Unix epoch",
             Unit::Seconds,
@@ -135,6 +209,11 @@ impl Default for Metrics {
             tokens,
             first_token,
             engine_requests,
+            engine_wait,
+            duration,
+            control_current,
+            bodies_held,
+            body_budget,
             users,
             sessions,
             certificate_expires,
@@ -166,6 +245,20 @@ impl Metrics {
         }
     }
 
+    pub fn engine_wait(&self, engine: &str, waited: Duration) {
+        self.engine_wait
+            .get_or_create(&EngineName {
+                engine: engine.to_owned(),
+            })
+            .observe(waited.as_secs_f64());
+    }
+
+    pub fn duration(&self, route: &'static str, took: Duration) {
+        self.duration
+            .get_or_create(&RouteName { route })
+            .observe(took.as_secs_f64());
+    }
+
     pub fn first_token(&self, agent: bool, after: Duration) {
         let kind = if agent { "agent" } else { "chat" };
         self.first_token
@@ -173,16 +266,28 @@ impl Metrics {
             .observe(after.as_secs_f64());
     }
 
-    /// The metrics as Prometheus reads them, with `engines`, control's `users` and `sessions`, and
-    /// when the served certificate expires. An engine's series start at zero, so a rate counts its
-    /// first requests too.
-    pub fn encode(
-        &self,
-        engines: &[EngineLoad],
-        users: Option<usize>,
-        sessions: Option<usize>,
-        certificate_expires: Option<u64>,
-    ) -> String {
+    /// The metrics as Prometheus reads them, with what `scrape` read. An engine's series start at
+    /// zero, so a rate counts its first requests too.
+    pub fn encode(&self, scrape: &Scrape) -> String {
+        let Scrape {
+            engines,
+            users,
+            sessions,
+            control_current,
+            certificate_expires,
+            bodies_held,
+            body_budget,
+        } = *scrape;
+        for route in [Route::ChatCompletions, Route::Responses, Route::Messages] {
+            drop(self.duration.get_or_create(&RouteName {
+                route: route.as_str(),
+            }));
+        }
+        self.control_current.set(i64::from(control_current));
+        self.bodies_held
+            .set(i64::try_from(bodies_held).unwrap_or(i64::MAX));
+        self.body_budget
+            .set(i64::try_from(body_budget).unwrap_or(i64::MAX));
         for (family, value) in [
             (
                 &self.users,
@@ -218,6 +323,9 @@ impl Metrics {
                     kind,
                 }));
             }
+            drop(self.engine_wait.get_or_create(&EngineName {
+                engine: engine.name.to_owned(),
+            }));
             let Some(tags) = engine.tags else {
                 continue;
             };
