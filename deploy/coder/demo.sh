@@ -110,7 +110,7 @@ helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/c
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
-echo "== The gateway's certificate for workspaces, and a key for ana"
+echo "== The gateway's certificate for workspaces, and a lemon8s User for ana"
 tls=$(kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
 kubectl -n lemonade get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon8s-ca.pem
 kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt=.demo/lemon8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
@@ -120,27 +120,17 @@ kind: User
 metadata: {name: ana}
 spec: {clearance: []}
 EOF
-if ! kubectl -n agents get secret lemon8s-key-ana >/dev/null 2>&1; then
-  (umask 077 && kubectl config view --raw -o json |
-    jq -b '.users[].user += {"as": "lemon8s-demo", "as-groups": ["lemon8s:operators"]}' > .demo/operator.json)
-  key=$(KUBECONFIG=.demo/operator.json "$lemon8s" -n lemonade session create --user ana --expires 30d)
-  kubectl -n agents create secret generic lemon8s-key-ana --from-literal=key="$key"
-fi
 
-echo "== Coder's first user, ana, and the template"
-# kubectl picks a free port and holds it while it runs, so no other program answers there in Coder's place.
+echo "== Coder's first user, ana, ana's key, and the template"
+# A new port-forward on every run, on a port kubectl picks and holds, so no other program answers there in Coder's place.
 # Not localhost, whose IPv6 address another program could hold on the same port.
-forwarding='s/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p'
-port=$(sed -n "$forwarding" .demo/port-forward.log 2>/dev/null || true)
-if ! kill -0 "$(cat .demo/port-forward.pid 2>/dev/null)" 2>/dev/null || ! curl -sf -o /dev/null "http://127.0.0.1:$port/healthz"; then
-  nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 > .demo/port-forward.log 2>&1 &
-  echo $! > .demo/port-forward.pid
-  for _ in $(seq 60); do
-    port=$(sed -n "$forwarding" .demo/port-forward.log)
-    [ -n "$port" ] && break
-    sleep 1
-  done
-fi
+nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 > .demo/port-forward.log 2>&1 &
+echo $! >> .demo/port-forward.pid
+for _ in $(seq 60); do
+  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' .demo/port-forward.log)
+  [ -n "$port" ] && break
+  sleep 1
+done
 url=http://127.0.0.1:$port
 curl -sSf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
   { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
@@ -154,7 +144,7 @@ else
   chmod +x "$coder"
 fi
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
-# On every run: a port-forward started again has another port, and the CLI would send its session to the old one.
+# On every run, since each run's port-forward has a new port, and the CLI would send its saved session to the old one.
 if curl -sf -o /dev/null "$url/api/v2/users/first"; then
   token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
     curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
@@ -164,6 +154,13 @@ if curl -sf -o /dev/null "$url/api/v2/users/first"; then
 else
   CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username ana \
     --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
+fi
+ana_id=$("$coder" users show ana -o json | jq -b -e -r .id)
+if ! kubectl -n agents get secret "lemon8s-key-$ana_id" >/dev/null 2>&1; then
+  (umask 077 && kubectl config view --raw -o json |
+    jq -b '.users[].user += {"as": "lemon8s-demo", "as-groups": ["lemon8s:operators"]}' > .demo/operator.json)
+  key=$(KUBECONFIG=.demo/operator.json "$lemon8s" -n lemonade session create --user ana --expires 30d)
+  kubectl -n agents create secret generic "lemon8s-key-$ana_id" --from-literal=key="$key"
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes

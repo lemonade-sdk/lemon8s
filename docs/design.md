@@ -325,7 +325,7 @@ The template sets:
 
 ### The person's key in the workspace (on main)
 
-Each workspace holds a key owned by its person, at one label. The operator runs `lemon8s session create` for the person and stores the key in a Secret named for their Coder user, which the template passes only to that person's workspaces, as `ANTHROPIC_AUTH_TOKEN`. It needs no lemon8s code in Coder. The key then sits in the agent's container, where a steered agent can read it, and coderd and anyone who edits templates can read it too: risks [security.md](security.md) states. A sidecar that holds the key, so the agent's container holds none, is on the [roadmap](../ROADMAP.md#a-key-holding-sidecar). Also considered: the person pastes their key into a sensitive workspace parameter, which Coder stores in PostgreSQL and in its Terraform state.
+Each workspace holds a key owned by its person, at one label. The operator runs `lemon8s session create` for the person and stores the key in a Secret named for their Coder user ID, which stays theirs when usernames change. The template passes that Secret only to that person's workspaces, as `ANTHROPIC_AUTH_TOKEN`. It needs no lemon8s code in Coder. The key then sits in the agent's container, where a steered agent can read it, and coderd and anyone who edits templates can read it too: risks [security.md](security.md) states. A sidecar that holds the key, so the agent's container holds none, is on the [roadmap](../ROADMAP.md#a-key-holding-sidecar). Also considered: the person pastes their key into a sensitive workspace parameter, which Coder stores in PostgreSQL and in its Terraform state.
 
 ### Only the gateway, Coder, and DNS (on main)
 

@@ -33,11 +33,11 @@ Give `--distribution` your distribution: `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`
 1. Builds the gateway's image, the `lemon8s` CLI, and the workspace's image, and loads the images into the cluster, since no one publishes them yet. Claude Code's license doesn't allow others to redistribute it, so lemon8s never publishes an image with it: the [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256 when you build.
 2. Installs lemon8s with its gateway, or adds the gateway to the README's install, with the model and engine in [demo.yaml](../../deploy/coder/demo.yaml): Qwen3-0.6B, small enough for any host's CPU, and an engine for keys with no tags. Without an install, it installs lemon8s on the CPU; for a GPU, install lemon8s as the README does first. It replaces the install's models and engines with the demo's, so run it on a test cluster, or before you declare your own.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its own chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one PostgreSQL pod with a 1 GiB volume, for trying it out; for a team, use a managed database or one run by an operator such as [CloudNativePG](https://cloudnative-pg.io), with backups, and put its address in the `coder-db` Secret's `url`.
-4. Copies the gateway's certificate into the `agents` namespace, for workspaces to trust, gives ana a lemon8s User, and issues ana's key straight into the Secret ana's workspaces read, `lemon8s-key-ana`.
-5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` picks and holds, where no other program can answer in Coder's place, downloads Coder's CLI from Coder through the Kubernetes API, makes ana Coder's first user, who administers it, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's model and its context, `ctxSize`. Claude Code doesn't know a local model's context: without the template's `context_tokens`, it assumes 1,000,000 tokens.
+4. Copies the gateway's certificate into the `agents` namespace, for workspaces to trust, and gives ana a lemon8s User.
+5. Forwards Coder to a free port on 127.0.0.1 that `kubectl` picks and holds, where no other program can answer in Coder's place, downloads Coder's CLI from Coder through the Kubernetes API, makes ana Coder's first user, who administers it, issues ana's key straight into the Secret ana's workspaces read, named for ana's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's model and its context, `ctxSize`. Claude Code doesn't know a local model's context: without the template's `context_tokens`, it assumes 1,000,000 tokens.
 6. Creates ana's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod.
 
-Then sign in to Coder's dashboard, at the address the script prints, as `ana@example.com`, with the password in `.demo/coder-password`, and open Claude Code in the `demo` workspace. The port-forward runs in the background until the host restarts or you end it; the script starts it again, on another port. To reach the dashboard from another computer, forward the port over SSH, as the playbook's [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does. To serve it to a team, give Coder an HTTPS address of its own, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
+Then sign in to Coder's dashboard, at the address the script prints, as `ana@example.com`, with the password in `.demo/coder-password`, and open Claude Code in the `demo` workspace. The port-forward runs in the background until the host restarts or you end it. Each run of the script starts a new one, on a new port, and adds its process ID to `.demo/port-forward.pid`. To reach the dashboard from another computer, forward the port over SSH, as the playbook's [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does. To serve it to a team, give Coder an HTTPS address of its own, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
 Qwen3-0.6B answers, but it's too small for real work. On a host with a GPU, use Qwen3.6-35B-A3B: on a Strix Halo's GPU, it passed 15 of 15 small Claude Code tasks, the most of four models measured ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-passed-15-of-15-claude-code-tasks-the-most-of-four-models-and-kept-a-planted-code-through-compaction)). Install lemon8s on the GPU as the README does, then put these entries in place of `models` and `engines` in `demo.yaml`, and run the script again, which downloads the model's 23.3 GB within its 30-minute timeout:
 
@@ -72,10 +72,11 @@ export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PW
 ```
 
 1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username lee --email lee@example.com`, which prints their password.
-2. Give them a lemon8s User, with the tags they're cleared for, as the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) do, then issue their key straight into the Secret their workspaces read, named for their Coder username in lowercase, since Kubernetes names can't hold capitals, so `Lee`'s is `lemon8s-key-lee`:
+2. Give them a lemon8s User, with the tags they're cleared for, as the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) do, then issue their key straight into the Secret their workspaces read, named for their Coder user ID, which stays theirs when usernames change:
 
    ```bash
-   kubectl -n agents create secret generic lemon8s-key-lee --from-literal=key="$(KUBECONFIG=.demo/operator.json lemon8s -n lemonade session create --user lee --expires 30d)"
+   id=$(coder users show lee -o json | jq -b -r .id)
+   kubectl -n agents create secret generic "lemon8s-key-$id" --from-literal=key="$(KUBECONFIG=.demo/operator.json lemon8s -n lemonade session create --user lee --expires 30d)"
    ```
 
    Add `--label` with tags to give the key tags, as long as an engine serves the template's model for exactly those tags.
@@ -84,8 +85,9 @@ export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PW
 A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To give them a new one, delete their Secret, issue a key into it again, and restart their workspaces. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
-kubectl -n agents get secret lemon8s-key-lee -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=.demo/operator.json lemon8s -n lemonade session close
-kubectl -n agents delete secret lemon8s-key-lee
+id=$(coder users show lee -o json | jq -b -r .id)
+kubectl -n agents get secret "lemon8s-key-$id" -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=.demo/operator.json lemon8s -n lemonade session close
+kubectl -n agents delete secret "lemon8s-key-$id"
 ```
 
 When the gateway's certificate changes, as the playbook's gateway step 3 says, copy it into the `lemon8s-ca` ConfigMap again, as `demo.sh` does, and restart the workspaces.
@@ -119,11 +121,11 @@ Coder's registry modules that install an agent when the workspace starts need th
 
 ## Uninstall
 
-`helm -n coder uninstall coder`, then `kubectl delete namespace coder agents`, removes Coder, its database, and every workspace, with their volumes, keys, and CA. The keys still work at the gateway until you close them, or delete their Users. End the port-forward to Coder, whose process ID is in `.demo/port-forward.pid`, then remove `.demo`. The playbook's [Uninstall](lemonade-on-kubernetes.md#uninstall) removes lemon8s.
+`helm -n coder uninstall coder`, then `kubectl delete namespace coder agents`, removes Coder, its database, and every workspace, with their volumes, keys, and CA. The keys still work at the gateway until you close them, or delete their Users. End the port-forwards to Coder, one per run of the script, whose process IDs are in `.demo/port-forward.pid`: an ID whose port-forward already ended may belong to another program by now, so check that it's `kubectl` first. Then remove `.demo`. The playbook's [Uninstall](lemonade-on-kubernetes.md#uninstall) removes lemon8s.
 
 ## Troubleshooting
 
-**A workspace never connects.** `kubectl -n agents describe pod` shows why. `CreateContainerConfigError`, with `secret "lemon8s-key-<name>" not found` among its events, means the person has no key yet: issue one, as in [Give a person an agent](#give-a-person-an-agent). `ErrImagePull` or `ImagePullBackOff` means the image isn't on the node: run the demo's script again with your distribution. `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`, means the node has no room left for it: `kubectl describe node` shows what its pods request. `demo.sh` waits 5 minutes for the agent, then shows the pod.
+**A workspace never connects.** `kubectl -n agents describe pod` shows why. `CreateContainerConfigError`, with `secret "lemon8s-key-<id>" not found` among its events, means the person whose Coder user ID that is has no key yet: issue one, as in [Give a person an agent](#give-a-person-an-agent). `ErrImagePull` or `ImagePullBackOff` means the image isn't on the node: run the demo's script again with your distribution. `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`, means the node has no room left for it: `kubectl describe node` shows what its pods request. `demo.sh` waits 5 minutes for the agent, then shows the pod.
 
 **`demo.sh` stops.** The lines before it say which step failed: fix that, and run the script again, which continues from what's there.
 
