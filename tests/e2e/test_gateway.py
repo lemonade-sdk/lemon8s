@@ -506,6 +506,27 @@ def grants_at(label: str) -> int:
     return count
 
 
+def masked(text: str, secrets: dict[str, str]) -> list[str]:
+    """The lines of `text` that hold any of `secrets`, each by its number, with every secret it
+    holds replaced by its name, so a failure never prints one.
+
+    Args:
+        text: The log or metrics to search.
+        secrets: Each secret's value, by the name to show in its place.
+
+    Returns:
+        The offending lines, masked.
+    """
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        held = [name for name, value in secrets.items() if value in line]
+        for name in held:
+            line = line.replace(secrets[name], f"<{name}>")
+        if held:
+            found.append(f"line {number}: {line}")
+    return found
+
+
 def gateway_metrics() -> str:
     """The gateway's metrics, read through a port-forward to its metrics port."""
     with subprocess.Popen(
@@ -560,7 +581,7 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
         ),
     ]:
         status, answer, _ = gateway.call(path, body, key=keys["finance"])
-        assert status == 200, (path, answer)
+        assert status == 200, (path, answer.get("error"))
     request = gateway.request(
         "/v1/chat/completions", {**chat, "stream": True}, key=keys["finance"]
     )
@@ -574,9 +595,8 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     )
     assert status == 400, refused
     assert refused["error"]["code"] == "operator_field", refused
-    secret = [nonce, *keys.values()]
-    log = kubectl("logs", "deploy/lemonade-gateway")
-    leaked = [line for line in log.splitlines() if any(s in line for s in secret)]
+    hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
+    leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
     assert not leaked, leaked
     assert grants_at("finance") >= granted + 4, (
         "no grants at finance from these requests"
@@ -585,8 +605,7 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
     people = kubectl("get", "users.l8s.io", "-o", "jsonpath={.items[*].metadata.name}")
     assert people, "no Users to look for"
     words = set(metrics.replace('"', " ").replace(",", " ").replace("=", " ").split())
-    leaked = [line for line in metrics.splitlines() if any(s in line for s in secret)]
-    leaked += sorted(words & set(people.split()))
+    leaked = masked(metrics, hidden) + sorted(words & set(people.split()))
     assert not leaked, leaked
     assert 'route="messages",tags="finance",outcome="ok"' in metrics, metrics
 
