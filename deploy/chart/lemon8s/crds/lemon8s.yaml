@@ -47,7 +47,8 @@
                       "type": "string"
                     },
                     "maxItems": 64,
-                    "type": "array"
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "required": [
@@ -130,7 +131,8 @@
                       "type": "string"
                     },
                     "maxItems": 64,
-                    "type": "array"
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "required": [
@@ -252,7 +254,8 @@
                       "type": "string"
                     },
                     "maxItems": 64,
-                    "type": "array"
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   }
                 },
                 "required": [
@@ -399,7 +402,8 @@
                       "type": "string"
                     },
                     "maxItems": 64,
-                    "type": "array"
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   },
                   "checkpoints": {
                     "additionalProperties": {
