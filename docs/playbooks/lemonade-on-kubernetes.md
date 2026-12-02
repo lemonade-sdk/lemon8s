@@ -63,7 +63,7 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://rancherdeskt
    metadata: {name: ana}
    spec: {clearance: []}
    USER
-   (umask 077 && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json)
+   install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json
    export OPENAI_API_KEY=$(KUBECONFIG=operator.json ./l8s.exe -n lemonade session create --user ana)
    ```
 
@@ -100,7 +100,7 @@ Other settings work the same way:
 - **Any of Lemonade's settings,** by its name in Lemonade's `config.json`, such as `--set settings.ctx_size=8192`; for the llama.cpp backend, use `backend`. A setting changed through Lemonade itself takes precedence over the chart's, but only in Lemonade's pod: it doesn't reach the download Job, so set what the Job needs, such as `backend`, in values. Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers` each time it starts, since they'd reach the network, which it can't.
 - **CPU and memory for the pod,** on a host it shares: `--set resources.requests.cpu=2 --set resources.requests.memory=8Gi`.
 - **Which node it runs on,** in a cluster with more than one: `nodeSelector`, `tolerations`, and `affinity`, which the download Job's pod takes too. On K3s's default storage, set them at install, because the volume stays on the node where a pod first used it.
-- **Keys from a Secret of your own,** with two different, non-empty keys, `api-key` and `admin-api-key`: `--set apiKey.existingSecret=<name>`.
+- **Keys from a Secret of your own,** with two different, non-empty keys, `api-key` and `admin-api-key`: `--set apiKey.existingSecret=<name>`. GitOps tools such as Argo CD need one, since they render the chart without reading the cluster, and the chart would make new keys at each render.
 
 The volume's size and storage class are set at install, and an upgrade can't change them.
 
@@ -256,7 +256,7 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
      kubectl -n lemonade get secret lemonade-gateway-ca -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
      ```
 
-   To keep the choice from changing when cert-manager comes or goes, set `tls.source` to `cert-manager` or `chart`. To use a certificate of your own, set `tls.existingSecret` to a `kubernetes.io/tls` Secret with `ca.crt`. GitOps tools such as Argo CD render the chart without reading the cluster, so with them set `tls.source` to `cert-manager` or `existing`, never the chart's own certificate, which they'd make again at each render, and set `node`, the addresses apps use, and `gateway.apiServer` to the API server's addresses and ports from `kubectl get endpointslice -n default kubernetes`.
+   To keep the choice from changing when cert-manager comes or goes, set `tls.source` to `cert-manager` or `chart`. To use a certificate of your own, set `tls.existingSecret` to a `kubernetes.io/tls` Secret with `ca.crt`. GitOps tools such as Argo CD render the chart without reading the cluster, so with them set `tls.source` to `cert-manager` or `existing`, never the chart's own certificate, which they'd make again at each render, set `apiKey.existingSecret`, and set `node`, the addresses apps use, and `gateway.apiServer` to the API server's addresses and ports from `kubectl get endpointslice -n default kubernetes`.
 
 4. Give each person a User with the tags they're cleared for. Deleting a User closes all their keys.
 
@@ -272,7 +272,7 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
 5. Issue keys as a member of the `l8s:operators` group, which alone may create them. A cluster admin outside the group can act as a member with a copy of their kubeconfig, made here with `jq`, which holds their credentials, so only they may read it. A key without `--label` reaches the engines for no tags, such as the chart's default ones:
 
    ```bash
-   (umask 077 && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json)
+   install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json
    KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana --label finance --expires 30d
    ```
 
@@ -377,7 +377,7 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 
 ## Uninstall
 
-`helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys but keeps the models' volume, so a reinstall doesn't download them again. `kubectl -n lemonade delete pvc lemonade-models` removes the volume, and `kubectl -n lemonade delete networkpolicy lemonade-metrics` removes the policy that admits Prometheus, if you made it. Helm doesn't remove its hooks' objects either: the download Job, its ConfigMap and NetworkPolicy, and the ServiceAccount, Role, RoleBinding, and NetworkPolicy of the Jobs that stop and start Lemonade. `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'` removes them. With the gateway, the custom resource definitions, and the Users and keys made from them, stay; `kubectl delete -f deploy/chart/lemonnetes/crds/` removes them all. The certificate apps trust stays too, so they keep working after a reinstall: with cert-manager, the install's CA, which `kubectl -n lemonade delete secret lemonade-gateway-ca` removes; without it, the chart's own certificate, which `kubectl -n lemonade delete secret lemonade-gateway-tls` removes. K3s has its own [uninstall script](https://docs.k3s.io/installation/uninstall).
+`helm -n lemonade uninstall lemonade` removes Lemonnetes and its keys but keeps the models' volume, so a reinstall doesn't download them again. `kubectl -n lemonade delete pvc lemonade-models` removes the volume, and `kubectl -n lemonade delete networkpolicy lemonade-metrics` removes the policy that admits Prometheus, if you made it. Helm doesn't remove its hooks' objects either: the download Job, its ConfigMap and NetworkPolicy, and the ServiceAccount, Role, RoleBinding, and NetworkPolicy of the Jobs that stop and start Lemonade. `kubectl -n lemonade delete job,configmap,networkpolicy,serviceaccount,role,rolebinding -l 'app.kubernetes.io/component in (download,scale)'` removes them. With the gateway, the custom resource definitions, and the Users and keys made from them, stay; `kubectl delete -f deploy/chart/lemonnetes/crds/` removes them all. The certificate apps trust stays too, so they keep working after a reinstall: with cert-manager, the install's CA, which `kubectl -n lemonade delete secret lemonade-gateway-ca` removes; without it, the chart's own certificate, which `kubectl -n lemonade delete secret lemonade-gateway-tls` removes. K3s has its own [uninstall script](https://docs.k3s.io/installation/uninstall), which also deletes every volume on K3s's default storage, the models' included.
 
 ## Troubleshooting
 
@@ -425,7 +425,7 @@ kubectl -n kube-system rollout restart deploy/coredns
 **A small model takes most of the GPU's memory.** Lemonade sizes the context automatically. On a Strix Halo, Qwen3-4B-Instruct-2507 got a 262,144-token context and took about 39 GiB; with `--ctx-size 8192` it took under 4 GiB:
 
 ```bash
-kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
+kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507 --ctx-size 8192
 ```
 
 To make that the default for every model, set `settings.ctx_size=8192` in an upgrade.
@@ -434,11 +434,17 @@ To make that the default for every model, set `settings.ctx_size=8192` in an upg
 
 **A model runs on the CPU, though the host has a GPU.** With `backend=auto`, Lemonade picks the best llama.cpp build already on the volume, and the download Job installs one only when there's none. So once only the CPU build is there, `auto` keeps using it. Set the backend you want, and give the pod the GPU again if you ran it on the CPU only: `--set backend=vulkan --set "devices.amd\.com/gpu=1"`, in an upgrade.
 
+**After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`.** The kubelet admitted it before AMD's device plugin offered the GPU again. The Deployment replaces it with a pod that runs; `kubectl -n lemonade delete pod --field-selector=status.phase=Failed` removes the failed one.
+
+**The GPU's memory stays taken after `sudo systemctl stop k3s`.** Stopping K3s leaves its pods running, Lemonade's engines included. `sudo /usr/local/bin/k3s-killall.sh` stops them, and keeps the cluster's data.
+
+**`kubectl` says K3s's certificate has expired.** K3s's certificates last a year, and K3s renews them only when it starts within 120 days of their end. `sudo systemctl restart k3s` renews them, so restart K3s at least once in that window each year.
+
 **The host's disk fills up.** On K3s, the volume lives on the host's disk, under `/var/lib/rancher/k3s/storage` by default, and its size isn't enforced. Remove models you don't need from `models` and upgrade, or install K3s with `--default-local-storage-path` pointing at a larger disk.
 
 ## Questions
 
-**How safe is it?** Without the gateway, only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings, though with the Lemonade release the chart pins, it can still load and delete models. Lemonade runs offline, and its pod reaches nothing: only the download Job reaches the internet. The pod runs without root, privileges, or a writable root filesystem. There's no TLS, everyone shares one key, and until llama.cpp's fix for [issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) ships in a Lemonade release, its cache can carry one conversation's content into another. With the gateway, [security.md](../security.md) states what Lemonnetes protects, and what it doesn't.
+**How safe is it?** Without the gateway, only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings, though with the Lemonade release the chart pins, it can still load and delete models, read Lemonade's log, its slots, and the latest request's token counts, and erase slots. Lemonade runs offline, and its pod reaches nothing: only the download Job reaches the internet. The pod runs without root, privileges, or a writable root filesystem. There's no TLS, everyone shares one key, and until llama.cpp's fix for [issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148) ships in a Lemonade release, its cache can carry one conversation's content into another. With the gateway, [security.md](../security.md) states what Lemonnetes protects, and what it doesn't.
 
 **Does it run on Windows?** Yes, on the CPU, in Rancher Desktop, as [Run it on Windows](#run-it-on-windows) shows.
 
