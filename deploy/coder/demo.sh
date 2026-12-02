@@ -131,12 +131,17 @@ if ! curl -sf -o /dev/null http://localhost:8080/healthz; then
   curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz ||
     { echo "Coder didn't answer at localhost:8080; .demo/port-forward.log says why" >&2; exit 1; }
 fi
+# Through the Kubernetes API, since any program on the host can hold localhost:8080.
+coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
+deployment=$(kubectl get --raw "$coder_service/api/v2/buildinfo" | jq -b -r .deployment_id)
+curl -sf http://localhost:8080/api/v2/buildinfo | jq -b -e --arg id "$deployment" '.deployment_id == $id' >/dev/null ||
+  { echo "Another Coder answers at localhost:8080: end the program that holds the port, and run the script again" >&2; exit 1; }
 if [ "$distribution" = rancher-desktop ]; then
   coder=.demo/bin/coder.exe
-  curl -fsSL -o "$coder" http://localhost:8080/bin/coder-windows-amd64.exe
+  kubectl get --raw "$coder_service/bin/coder-windows-amd64.exe" > "$coder"
 else
   coder=.demo/bin/coder
-  curl -fsSL -o "$coder" http://localhost:8080/bin/coder-linux-amd64
+  kubectl get --raw "$coder_service/bin/coder-linux-amd64" > "$coder"
   chmod +x "$coder"
 fi
 if ! "$coder" whoami >/dev/null 2>&1; then
