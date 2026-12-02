@@ -1,4 +1,4 @@
-image: ghcr.io/lemonade-sdk/lemonade-server:v2026.48.3@sha256:2eafd3b82eb35cf49dd53be95b3edc7c8dd0120aef2748b60081ec9250a909ea
+image: ghcr.io/lemonade-sdk/lemonade-server:v2026.49.0@sha256:cf0fae58107144eb1a1746ce7f53b814b2b76af5b6c4b48f2d507de028d4869e
 
 # Lemonade's llama.cpp backend, such as vulkan, rocm, or cpu, or auto to let Lemonade choose.
 backend: auto
