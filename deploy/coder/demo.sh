@@ -57,7 +57,9 @@ build() {
 
 echo "== Building the images, which no one publishes yet, and loading them into the cluster"
 lemon8s=lemon8s
+built=
 if [ -z "$gateway_image" ]; then
+  built=yes
   gateway_image="lemon8s-gateway:dev"
   build "$gateway_image" crates
   if [ "$distribution" = rancher-desktop ]; then
@@ -82,6 +84,10 @@ node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o js
 [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 helm upgrade --install lemonade deploy/chart/lemon8s --namespace lemonade --reset-then-reuse-values "${first[@]}" \
   -f deploy/coder/demo.yaml --set gateway.image="$gateway_image" --set node="$node"
+if [ -n "$built" ]; then
+  # An image built again keeps its tag, so the gateway restarts to run it.
+  kubectl -n lemonade rollout restart deploy/lemonade-gateway
+fi
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
 kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=5m

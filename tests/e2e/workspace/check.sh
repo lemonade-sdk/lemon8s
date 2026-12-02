@@ -5,6 +5,7 @@ set -eu
 request=$(jq -n --arg model "$ANTHROPIC_MODEL" '{
   model: $model,
   max_tokens: 2048,
+  temperature: 0,
   stream: true,
   tools: [{
     name: "read_file",
