@@ -467,6 +467,14 @@ def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
     assert models["data"] == [], models
 
 
+def test_the_model_list_takes_the_key_as_x_api_key_too(gateway, model, keys):
+    request = gateway.request("/v1/models", authorized=False)
+    request.add_header("x-api-key", keys["finance"])
+    with urllib.request.urlopen(request, timeout=60, context=gateway.context) as answer:
+        models = json.load(answer)
+    assert [m["id"] for m in models["data"]] == [model], models
+
+
 def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
     status, body, _ = gateway.call(
         "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["legal"]

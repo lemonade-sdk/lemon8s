@@ -223,7 +223,6 @@ impl Gateway {
             .or_else(|| {
                 headers
                     .get("x-api-key")
-                    .filter(|_| route == Some(Route::Messages))
                     .and_then(|value| value.to_str().ok())
             })
             .map(str::trim)
@@ -1009,12 +1008,17 @@ mod tests {
                 .body(Full::new(Bytes::from(body.to_string())))
                 .unwrap()
         };
-        let chat = gateway
+        let models = gateway
             .clone()
-            .handle(request("/v1/chat/completions"))
+            .handle(
+                Request::get("/v1/models")
+                    .header("x-api-key", KEY)
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(chat.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(models.status(), StatusCode::OK);
         let call = tokio::spawn(gateway.handle(request("/v1/messages")));
         let (mut socket, _) = engine.accept().await.unwrap();
         let mut received = Vec::new();
