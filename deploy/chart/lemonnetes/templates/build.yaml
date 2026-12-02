@@ -63,12 +63,14 @@ spec:
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "l8s: Lemonade didn't start"; exit 1; }
-              family=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
-                perl -MJSON::PP -0777 -ne 'print((decode_json($_)->{devices}{amd_gpu} // [])->[0]{family} // "")')
-              [ "$family" = {{ $family }} ] || {
-                echo "l8s: host {{ $lemonade.node }}'s GPU is ${family:-not one Lemonade sees}, but its family in values is {{ $family }}"
-                exit 2
-              }
+              families=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
+                perl -MJSON::PP -0777 -ne 'print join(" ", map { $_->{family} } @{decode_json($_)->{devices}{amd_gpu} // []})')
+              for family in ${families:-none}; do
+                [ "$family" = {{ $family }} ] || {
+                  echo "l8s: host {{ $lemonade.node }}'s GPUs are ${families:-none Lemonade sees}, but its family in values is {{ $family }}; a ROCm host's GPUs must all be of one family"
+                  exit 2
+                }
+              done
               lemonade backends install llamacpp:rocm || { echo "l8s: Lemonade didn't install llamacpp's build rocm on {{ $lemonade.node }}"; exit 1; }
               {{- include "l8s.pack" (list . (printf "build-%s.txt" $lemonade.build)) | nindent 14 }}
           env:

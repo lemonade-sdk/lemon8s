@@ -61,7 +61,7 @@ tests:
           pattern: 'path=l8s/builds/llamacpp/rocm-gfx1100:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816\n'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: '\[ "\$family" = gfx1100 \] \|\| \{'
+          pattern: 'for family in \$\{families:-none\}; do\n *\[ "\$family" = gfx1100 \] \|\| \{'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: 'lemonade backends install llamacpp:rocm'
@@ -190,7 +190,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: '\*" gfx1100 "\*\) ;;'
+          pattern: 'for family in \$\{families:-none\}; do\n *\[ "\$family" = gfx1100 \] \|\| \{'
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: "but host host-c's family in values is gfx1100"

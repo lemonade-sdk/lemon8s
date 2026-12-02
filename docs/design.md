@@ -61,7 +61,7 @@ The trial didn't test the gateway, per-person keys, a model large enough for rea
 
 ## The host and the cluster
 
-By default, everything runs on one host: Lemonade, the gateway, Coder, and the workspaces. With the chart's `hosts`, several hosts form one K3s cluster behind one gateway, each with a Lemonade of its own, and get their models as images from a registry on the server and from each other; the playbook's [Run it on several hosts](playbooks/lemonade-on-kubernetes.md#run-it-on-several-hosts) sets it up. Joining and leaving with one command, trust and owner labels, and conformance checks are on the [roadmap](../ROADMAP.md#several-hosts).
+By default, everything runs on one host: Lemonade, the gateway, Coder, and the workspaces. With the chart's `hosts`, several hosts form one K3s cluster behind one gateway, each with a Lemonade of its own, and get their models as images from a registry on the server and from each other; the playbook's [Run it on several hosts](playbooks/lemonade-on-kubernetes.md#run-it-on-several-hosts) sets it up. Joining and leaving with one command, trust and owner labels, and conformance checks are on the [roadmap](../ROADMAP.md#several-hosts). A ROCm host's GPUs must all be of one family, since its llama.cpp build carries ROCm's runtime for one family, and its pod stops before Lemonade starts if it gets a GPU of another; telling a host's GPUs apart is on the [roadmap](../ROADMAP.md#several-kinds-of-hosts-in-one-cluster).
 
 ### Any Kubernetes distribution in CI (on main)
 

@@ -773,7 +773,7 @@ These come from one several-hosts install, on 2026-12-02: a K3s v1.37.2+k3s1 ser
 - **Device:** the W7900 host, whose device plugin offers both GPUs as `amd.com/gpu`.
 - **Evidence:**
   - Five pods requesting one GPU got the W7900, the W7900, the W7900, the 780M, and the W7900, by Lemonade's system info in each pod.
-  - The pod that got the 780M mounted a ROCm build whose runtime is for gfx1100; the chart now stops such a pod before Lemonade starts, naming the family it got.
+  - The pod that got the 780M mounted a ROCm build whose runtime is for gfx1100; the chart now stops such a pod before Lemonade starts, naming the family it got. With the host's family set to gfx1103 in values, a pod that got the W7900 stopped the same way.
 - **Limits:** five assignments, in one session.
 - **Grade:** one session.
 
