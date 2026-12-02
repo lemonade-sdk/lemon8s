@@ -74,5 +74,5 @@ Published agent sessions are far sparser than that load: in FreeInference, user 
 ## What brings it in
 
 Either:
-- people's first tokens missing the chat target, a p99 of 2.0 s or less, while agents run;
+- people's first tokens missing the chat target, a p99 time to first token of 2.0 s or less for an uncached prompt of up to 2K tokens, while agents run;
 - the audit showing one person holding an engine's 4 running requests while others wait.

@@ -8,15 +8,15 @@ lemon8s runs [Lemonade](https://github.com/lemonade-sdk/lemonade), AMD's local L
 
 **Status.** Nothing is released yet. Each choice is marked **on main** (built), **planned** (part of the first release, not built yet), or **after the release** (breadth work that follows right after it).
 
-**Measurements.** lemon8s aims to run on any host Lemonade serves from, but its measurements so far come from one Strix Halo: a Ryzen AI Max+ 395 with 128 GB of unified memory and a Radeon 8060S integrated GPU (gfx1151). Each number below names its device; numbers published by others name their source.
+**Measurements.** lemon8s aims to run on any host Lemonade serves from. Most of its measurements so far come from one Strix Halo: a Ryzen AI Max+ 395 with 128 GB of unified memory and a Radeon 8060S integrated GPU (gfx1151). The Coder trial ran on a second Strix Halo's CPU, and CI runs on the CPU. Each number below names its device, and [findings.md](findings.md) gives its full conditions; numbers published by others name their source.
 
-**Words.** A **host** is a computer running lemon8s. A **workstation** is a host someone also uses day to day, and that person is its **owner**; a **server** is a host nobody uses day to day. A **tag** names a kind of data, such as `finance` or `legal`, and a **label** is the set of tags a conversation carries: `{finance}`, `{finance, legal}`, or the empty label for public data. An **engine** is one model loaded for one label, running as its own process. A **client** is an app that calls the gateway.
+**Words.** A **host** is a computer running lemon8s. A **workstation** is a host someone also uses day to day, and that person is its **owner**; a **server** is a host nobody uses day to day. A **tag** names a kind of data, such as `finance` or `legal`, and a **label** is the set of tags a conversation carries: `{finance}`, `{finance, legal}`, or the empty label for public data. An **engine** is one model loaded for one label, running as its own process. A **client** is an app that calls the gateway. **Control** is the policy library inside the gateway that decides each request. A **Session** is the record of one key: its person, its label, and its expiry. An **operator** is a person in the `lemon8s:operators` Kubernetes group, who issues keys.
 
 ## What the first release does
 
 With the first release, a team can:
 - install the chart on one host, on any Kubernetes distribution in lemon8s's CI, on Linux or Windows;
-- serve models through Lemonade, with every recipe Lemonade serves on Linux, and a separate engine for each label;
+- serve models through Lemonade, with the recipes Lemonade serves on Linux from inside a pod ([which ones](#every-recipe-lemonade-serves-on-linux-planned)), and a separate engine for each label;
 - give each person a key of their own at one label, which an operator can revoke;
 - reach it over HTTPS from any client that speaks OpenAI's chat completions or Responses API, or Anthropic's Messages API, such as curl, the OpenAI SDKs, Open WebUI, Goose, Continue's chat, and Claude Code;
 - host any agent that runs from a container image, in a browser workspace per person, with the gateway as the agent's only path to a model.
@@ -47,9 +47,9 @@ flowchart TB
 
 ### The demo: Claude Code, hosted and answered by Lemonade (planned)
 
-A person opens their Coder workspace in a browser and runs `claude`. Claude Code runs in the workspace's container, and every model call goes to the gateway's `/v1/messages`, then through Lemonade's converter to a llama.cpp engine on the host's GPU. No cloud model is called, and the workspace has no other route out. Anthropic doesn't support Claude Code against other models through a gateway, so the demo's checks are lemon8s's own. The [Host agents with Coder](playbooks/agents-with-coder.md) playbook sets it up, from the files in [deploy/coder](../deploy/coder).
+A person opens their Coder workspace in a browser and runs `claude`. Claude Code runs in the workspace's container, and every model call goes to the gateway's `/v1/messages`, then through Lemonade's converter to a llama.cpp engine on the host's GPU. No cloud model is called, and the workspace reaches only the gateway, Coder, and cluster DNS. Anthropic doesn't support Claude Code against other models through a gateway, so the demo's checks are lemon8s's own. The [Host agents with Coder](playbooks/agents-with-coder.md) playbook sets it up, from the files in [deploy/coder](../deploy/coder).
 
-A trial ran this path without the gateway, which doesn't serve `/v1/messages` yet. On kind v0.33.0, on the CPU of a shared computer, it hosted Claude Code 2.1.334 in a Coder 2.40.0 workspace under restricted Pod Security, with egress only to cluster DNS, Coder, and Lemonade 2026.48.3 (llama-server b12233), serving Qwen3-0.6B Q4_0 at a `ctx_size` of 32,768. Each check ran once:
+A trial ran this path without the gateway, which doesn't serve `/v1/messages` yet. On kind v0.33.0, on a second Strix Halo's CPU, shared with other users, it hosted Claude Code 2.1.334 in a Coder 2.40.0 workspace under restricted Pod Security, with egress only to cluster DNS, Coder, and Lemonade 2026.48.3 (llama-server b12233), serving Qwen3-0.6B Q4_0 at a `ctx_size` of 32,768. Each check ran once:
 - Claude Code answered, and completed a task with its Write and Bash tools in 3 turns.
 - A repeated 9,460-token prompt reused 9,459 tokens from llama-server's prompt cache, and its first token came in 0.041 s, against 10.150 s for the first call.
 - Claude Code assumed a 1,000,000-token context window until `CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768` set it to 32,768.
@@ -86,11 +86,11 @@ Lemonade sits in front of every engine. lemon8s supports every engine and recipe
 
 The chart registers each model in Lemonade once per label that uses it, under a name of its own, so each label's conversations run in their own process: for a llama.cpp model, a `llama-server` of their own. The gateway routes by exact label: a key labeled `{finance, legal}` reaches only the `{finance, legal}` engine, never the `{finance}` one.
 
-The reason is the prompt cache. llama.cpp keeps each conversation's processed prompt, its KV cache, and skips that work when a new request starts with the same text. So an engine serving two people answers one person's correct guess at the other's prompt much sooner than a wrong guess. On a Strix Halo, with a shared `llama-server` (Qwen3-4B Q4_K_M, `-np 4 --kv-unified -c 81920`, a 2,125-token secret prefix), a correct guess prefilled in 28.0–41.1 ms against 931–1,152 ms for a wrong one: medians of n = 5 per guess, ranging over four builds (b12109, b12233, a master build, and ROCm b12644). llama-server's `--cache-ram 0` and `--no-cache-idle-slots` didn't close it. A process per label closes it between labels by construction.
+The reason is the prompt cache. llama.cpp keeps each conversation's processed prompt, its KV cache, and skips that work when a new request starts with the same text. So an engine serving two people answers one person's correct guess at the other's prompt much sooner than a wrong guess. On a Strix Halo, with a shared `llama-server`, a correct guess at another person's 2,130–2,142-token prompt was read in 28.0–41.1 ms, against 931–1,152 ms for a wrong guess, on four llama.cpp builds ([findings](findings.md#a-shared-engine-tells-one-person-whether-another-person-sent-a-given-prompt)). llama-server's `--cache-ram 0` and `--no-cache-idle-slots` didn't close it. A process per label closes it between labels by construction.
 
 What it costs, on a Strix Halo with Vulkan:
-- **A weight copy per engine.** Two Qwen3-4B Q4_K_M engines at an 8,192-token context added 3,819 and 3,947 MiB of GTT, and a second Qwen3-30B-A3B engine at 8,192 tokens added 18,412 MiB.
-- **A shared GPU.** Two Qwen3-4B engines decoding at once ran at 43.3 tok/s each (median, n = 10), against 75.1 tok/s for one alone (median, n = 5): 15% more in total (derived; llama-server b12109, `-c 4096`, 256 output tokens).
+- **A weight copy per engine.** A second engine on the same model file added 3,645 MiB of GTT for Qwen3-4B and 18,412 MiB for Qwen3-30B-A3B, at an 8,192-token context ([findings](findings.md#each-labels-engine-holds-its-own-copy-of-the-models-weights)).
+- **A shared GPU.** Two Qwen3-4B engines decoding at once ran at 43.3 tok/s each, against 75.1 tok/s for one alone: 15% more in total ([findings](findings.md#engines-of-different-labels-split-the-gpus-decode-throughput-with-no-priority-between-them)).
 
 Checked instead:
 - **One engine per model, with a cache key per request.** vLLM and SGLang accept a per-request `cache_salt`, and LocalAI salts its cache per user, but llama.cpp, FastFlowLM, and Lemonade have no per-request key. This waits on upstream.
@@ -126,18 +126,20 @@ ROCm engines are allowed, with two costs that [security.md](security.md) states:
 
 ### Every recipe Lemonade serves on Linux (planned)
 
-Lemonade serves models through recipes, such as llama.cpp, vLLM, and FastFlowLM on the NPU. lemon8s's models schema accepts every recipe Lemonade serves on Linux in a pod. Two are checked before the first release: llama.cpp, in CI on the CPU and on a Strix Halo with Vulkan and ROCm, and vLLM on ROCm, on a Strix Halo. The docs list every other recipe as untested until it passes these checks, each after the release:
+Lemonade serves models through recipes, such as `llamacpp`, `vllm`, and `flm` (FastFlowLM, on the NPU). lemon8s's models schema accepts every recipe Lemonade serves on Linux from inside a pod. From Lemonade's source, read on 2026-12-01:
+- **Checked before the first release:** `llamacpp`, in CI on the CPU and on a Strix Halo with Vulkan and ROCm; and `vllm` on ROCm, on a Strix Halo.
+- **Accepted, and listed as untested until each passes the checks below, after the release:** the other recipes that run in a pod, such as `flm`, which also needs the NPU device in the pod.
+- **Excluded:** Lemonade's container back ends (nathanw, halobox, DS4, Gufo, Halogen, and ROCm FPX), which it starts through the `docker` or `podman` CLI that a restricted pod can't run; and Ryzen AI LLM, which runs on Windows only, where pods get no NPU.
+
+A recipe passes once:
 1. each registered name runs in its own process;
 2. GPU local memory is cleared between processes on its back end, or the gap is stated;
 3. its files are pinned and checked, as for llama.cpp models, or the gap is stated;
-4. for llama.cpp, the cache flags above.
+4. for llama.cpp, the cache flags above hold.
 
-Separation between labels rests on a process per registered name, which is measured for llama.cpp only. Three limits come from Lemonade's source, read on 2026-12-01:
-- `/v1/messages` works for the recipes that implement chat completions (llamacpp, fastflowlm, vllm, ryzenai, halogen, and gufo), not for onnxruntime (a classifier), rocmfpx, trellis, or llamacpp-hrx.
-- Lemonade starts its container back ends (nathanw, halobox, DS4, Gufo, Halogen, and ROCm FPX) through the `docker` or `podman` CLI, which a restricted pod can't run.
-- Ryzen AI LLM runs on Windows only, where pods get no NPU.
+Separation between labels rests on a process per registered name, which is measured for llama.cpp only. `/v1/messages` works for the recipes that implement chat completions, such as `llamacpp`, `vllm`, and `flm`, not for onnxruntime (a classifier), trellis, or llamacpp-hrx.
 
-Models on the `vllm` and `flm` (FastFlowLM) recipes can't be pinned file by file yet, so the operator approves a model name, not fixed files, a risk [security.md](security.md) states. `flm` also needs the NPU device in the pod, and isn't tested.
+Models on the `vllm` and `flm` recipes can't be pinned file by file yet, so the operator approves a model name, not fixed files, a risk [security.md](security.md) states.
 
 ### A fixed context per engine (on main)
 
@@ -157,9 +159,9 @@ Every engine runs with `-fa on`, and mixture-of-experts models with `-b 2048 -ub
 
 Operators declare models in values, with the SHA-256 of every file, and the pod checks each file against its pin every time it starts, before Lemonade does. Lemonade on its own checks a download against Hugging Face's listing at download time, not against a pin, and offers no fixed revision. Lemonade's server image is unsigned, and Lemonade publishes no hash for its engine builds, so lemon8s's pins on the image and the builds rest on what it first downloaded; [security.md](security.md) states it.
 
-### One Lemonade key, held by the gateway (on main)
+### Lemonade's keys, held by the gateway (on main)
 
-Each install has one Lemonade key, in its own Secret, and a NetworkPolicy lets only the gateway reach Lemonade. The gateway holds the key, and so does Prometheus when the opt-in PodMonitor is on. Clients never see it.
+Each install has two Lemonade keys, in their own Secret: `api-key`, for calling Lemonade's API, and `admin-api-key`, which can also change Lemonade's settings. A NetworkPolicy lets only the gateway reach Lemonade. The gateway holds the `api-key`, and so does Prometheus when the opt-in PodMonitor is on; the `admin-api-key` stays in Lemonade's pod, for `lemonade` commands run there. Clients never see either.
 
 ### Lemonade never reaches the internet (planned)
 
@@ -224,13 +226,13 @@ Every answer carries a `Lemon8s-Label` header, such as `{"version":1,"confidenti
 
 Each engine admits `engineParallel` running requests (4 by default) and 32 waiting, then answers 429 `engine_busy` with `Retry-After`. Before it checks a key, the gateway gives a client 10 seconds to send its headers, lets one address hold at most 64 of its 512 connections, and holds at most 128 MiB of request bodies at once. The gateway's pod is Guaranteed and has a PriorityClass. One person or host can't hold the front door or an engine's queue without bound. There's no queue by priority yet: an agent burst can fill an engine's 4 running requests while a person waits, a gap the roadmap's [queue by band](proposals/queue-by-band.md) closes.
 
-There's no cap on output either: the gateway passes a request's `max_tokens` through, so one request can hold an engine's slot for minutes. Claude Code asks for up to 32,000 output tokens, which at 70.0 tok/s, the decode rate of Qwen3-4B-Instruct-2507 Q4_K_M with the engine alone on a Strix Halo, takes 457 s (derived). [security.md](security.md) states the risk, and a [per-engine output cap](../ROADMAP.md#a-per-engine-output-cap-in-the-gateway) is on the roadmap.
+There's no cap on output either: the gateway passes a request's `max_tokens` through, so one request can hold an engine's slot for minutes. Claude Code asks for up to 32,000 output tokens. On a Strix Halo's GPU, with the engine alone, Qwen3-4B decodes at 70.19 tok/s after a 2K-token prompt and 41.11 tok/s after a 16K-token prompt ([findings](findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)), so 32,000 tokens take 456 s at a 2K-token context and 778 s at 16K (derived). [security.md](security.md) states the risk, and a [per-engine output cap](../ROADMAP.md#a-per-engine-output-cap-in-the-gateway) is on the roadmap.
 
 ### Revocation (on main)
 
 Closing a key, its expiry, deleting the person's User, or narrowing their clearance refuses the key's new requests at once. If one of control's watches of the Kubernetes API stalls or fails, control refuses everything within 80 seconds. Concurrency tests run control under thousands of schedules with shuttle: every request ends exactly once, nothing stays open with a dead key, and nothing is granted after a revocation.
 
-An answer already streaming runs to its end, bounded by its `max_tokens` over the decode rate: 457 s for Claude Code's 32,000 output tokens, as [above](#bounds-before-and-after-the-key-on-main). Cutting live answers is the roadmap's [live cuts](proposals/live-cuts.md).
+An answer already streaming runs to its end, bounded by its `max_tokens` over the decode rate ([derived above](#bounds-before-and-after-the-key-on-main)). Cutting live answers is the roadmap's [live cuts](proposals/live-cuts.md).
 
 ### Audit (on main)
 
@@ -299,7 +301,7 @@ The template sets:
 
 `lemonade launch claude` writes the same model settings. Two questions remain before the demo:
 - **Compaction.** Claude Code saw 0 for every usage count, because Lemonade's Messages route doesn't ask llama-server for usage when it streams; llama-server b12233 reports usage when asked with `stream_options.include_usage`, as Lemonade already asks of vLLM, so the fix is a two-line change upstream. Claude Code estimates its context itself, though. In the same trial, three turns reading a 6,000-word file with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=16384` (the engine's context stayed 32,768), Claude Code refused the over-long prompt on the first two turns and started its automatic compaction on the third, with every count at 0. The compaction then failed, because Qwen3-0.6B returned an empty summary. What's left is to show that the demo's model writes a usable summary.
-- **The model.** Which model drives Claude Code's tools on a Strix Halo is open. A measurement will run five small tasks, each passed or failed by a test command, 3 times per task per model in randomized order, and rank by task success, not tokens per second. The models, in order: Qwen3-Coder-30B-A3B-Instruct; Qwen3-30B-A3B-Instruct-2507, the only one measured on a Strix Halo so far; gpt-oss-20b; then Qwen3.6-35B-A3B, if Lemonade's registry has a GGUF of it; and gpt-oss-120b only if it loads with at least 2 GiB of GTT left free. One published report measured gpt-oss-120b's peak at 62.68 GiB, above the 62.5 GiB cap, and [llama.cpp issue 32624](https://github.com/ggml-org/llama.cpp/issues/32624), open, is a bug on gfx1151 in gpt-oss's tool-call arguments.
+- **The model.** Which model drives Claude Code's tools on a Strix Halo is open. A measurement will run five small tasks, each passed or failed by a test command, 3 times per task per model in randomized order, and rank by task success, not tokens per second. The models, in order: Qwen3-Coder-30B-A3B-Instruct; Qwen3-30B-A3B-Instruct-2507, the only one measured on a Strix Halo so far; gpt-oss-20b; then Qwen3.6-35B-A3B, if Lemonade's registry has a GGUF of it; and gpt-oss-120b only if it loads with at least 2 GiB of GTT left free. On a Strix Halo with 120 GB of GTT configured, [lhl's strix-halo-testing](https://github.com/lhl/strix-halo-testing) measured gpt-oss-120b's resident peak at 62.68 GiB, above the default 62.5 GiB cap, and [llama.cpp issue 32624](https://github.com/ggml-org/llama.cpp/issues/32624), open, is a bug on gfx1151 in gpt-oss's tool-call arguments.
 
 ### The person's key in the workspace (planned)
 
@@ -319,9 +321,9 @@ Kubernetes divides CPU and host memory among pods by their requests and limits. 
 
 ### Lemonade's share of the CPU (memory on main, CPU planned)
 
-Lemonade's pod holds the whole GPU through the GPU vendor's device plugin (AMD's, on the Strix Halo), and requests host memory for its engines. A CPU request sized for prefill comes next, because busy agents slow the engine mainly by taking CPU time.
+Lemonade's pod holds the whole GPU through the GPU vendor's device plugin (AMD's, on the Strix Halo), and requests host memory for its engines. A CPU request sized for prefill comes next. Busy agents slow the engine through CPU time, memory bandwidth, and the chip's power budget, and of these, Kubernetes controls only CPU: on a Strix Halo, 48 agents busy in their caches cut decode to 0.740 of the engine alone, and 48 streaming memory cut it to 0.506 ([findings](findings.md#busy-agents-slow-the-engine-even-when-they-move-no-memory-and-more-when-they-do)).
 
-In a stress test on a Strix Halo, 48 synthetic agents, each saturating a vCPU and streaming memory at 88.9 GB/s in total, ran beside Qwen3-4B Q4_K_M (llama-server b12109, `-c 8192`, a 1,995-token prompt and 256 output tokens). Decode fell to 0.667 [0.654, 0.679] of the engine alone: 46.3 against 69.7 tok/s. Raising the engine's CPU weight to 10,000 and capping the agents at 16 CPUs gave 1.229 [1.204, 1.254] of the unmitigated rate: 57.2 tok/s. Both are per-block ratios over 5 randomized blocks, with 95% t-intervals; their Holm-adjusted p-values are 5.6 × 10⁻⁶ and 6.4 × 10⁻⁵. That run wrote the CPU weights by hand, on BestEffort pods; the weights Kubernetes sets from CPU requests and limits aren't tested yet.
+In a stress test on a Strix Halo, 48 synthetic agents, each saturating a vCPU and allocating and filling memory at 88.9 GB/s in total, ran beside Qwen3-4B Q4_K_M (llama-server b12109, `-c 8192`, a 1,995-token prompt and 256 output tokens). Decode fell to 0.667 [0.654, 0.679] of the engine alone: 46.3 against 69.7 tok/s. Raising the engine's CPU weight to 10,000 and capping the agents at 16 CPUs gave 1.229 [1.204, 1.254] of the unmitigated rate: 57.2 tok/s. Both are per-block ratios over 5 randomized blocks, with 95% t-intervals; their Holm-adjusted p-values are 5.6 × 10⁻⁶ and 6.4 × 10⁻⁵. That run wrote the CPU weights by hand, on BestEffort pods; the weights Kubernetes sets from CPU requests and limits aren't tested yet.
 
 ### Workspaces' share (planned)
 
@@ -351,7 +353,6 @@ Under memory pressure, the kernel's OOM killer and the kubelet act alone, and an
 - **What the first release, 0.1.0-alpha, waits for:**
   - the demo passing in CI on every distribution and on Windows, and on a Strix Halo with the chosen model;
   - licensing closed: a source offer for the GPL and LGPL code in lemon8s's images, the models' licenses, and Coder installed as its own AGPL chart, never bundled;
-  - the project's name settled;
   - the alpha banner, with a support statement and a bug form.
 - **Upgrades:** Helm never upgrades CRDs, so every upgrade first applies `crds/` with `kubectl apply --server-side`, as the upgrade job tests.
 - **Restore (planned):** after restoring the cluster's state from a backup, the runbook deletes every Session and reapplies Users, so a restore never brings back a revoked key; people get new keys.

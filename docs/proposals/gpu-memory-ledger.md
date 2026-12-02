@@ -19,7 +19,7 @@ Kubernetes counts GPU memory as an extended resource, one ledger beside CPU and 
 - **A spill becomes a failure you can see.** On engine hosts, the kernel's GTT limit (`ttm.pages_limit`) and the kubelet's `system-reserved` sit at the same budget, so an engine that outgrows it is killed in its own pod instead of slowing down silently.
 - **When the kernel's limit changes,** the next start writes the new value. Running pods stay, since extended resources are checked only at admission, and the next admission fails visibly.
 
-Later, per-engine GPU memory from `fdinfo` gives metrics, and Kubernetes' Dynamic Resource Allocation with consumable capacity, or amdgpu's own accounting ([TheRock issue 9233](https://github.com/ROCm/TheRock/issues/9233)), replaces the extended resource.
+Later, per-engine GPU memory from `fdinfo` gives metrics, and Kubernetes' Dynamic Resource Allocation with consumable capacity, or the amdgpu driver's own accounting ([issue 9233](https://github.com/ROCm/TheRock/issues/9233) in TheRock, ROCm's build project), replaces the extended resource.
 
 ## The eviction ladder
 
@@ -29,7 +29,7 @@ When memory runs short, the gentlest step that helps comes first, and nothing is
 |---|---|---|
 | 0. Prevent | Quotas per person, the GPU-memory budget, the agents' budget per host, and fixed `ctx_size` | Kubernetes and the chart |
 | 1. Reclaim | Idle agent VMs give memory back, by balloon or virtio-mem; nobody stops | The driver, through each agent's supervisor |
-| 2. Scale idle engines down sooner | KEDA's cooldown shortens for idle engines | The driver, through KEDA |
+| 2. Scale idle engines down sooner | The cooldown of KEDA, Kubernetes' event-driven autoscaler, shortens for idle engines | The driver, through KEDA |
 | 3. Stop idle runs early | Least recently active first, the largest first among equals, with a grace period to save files | The driver, through each agent's supervisor |
 | 4. Soft eviction | The kubelet evicts one pod at a time, with a grace period | The kubelet |
 | 5. Hard eviction or OOM | Agents before engines, by QoS class | The kubelet and the kernel |

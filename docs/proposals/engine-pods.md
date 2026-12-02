@@ -5,7 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#engines-as-their-own-pods-scaled-to-ze
 ## The problem
 
 In the first release, one Lemonade pod holds the GPU, and every engine runs inside it as a process ([design.md](../design.md#an-engine-per-label-on-main)). Three things follow:
-- **Labels sharing the pod trust each other against a compromised engine.** Engines share a uid, an environment, and sibling ports; one engine can read another's `/slots` or take over its port; and the Lemonade key opens every engine. [security.md](../security.md) states it.
+- **Labels sharing the pod trust each other against a compromised engine.** Engines share a uid, an environment, and sibling ports; one engine can read another's `/slots` or take over its port; and Lemonade's `api-key` opens every engine. [security.md](../security.md) states it.
 - **Kubernetes can't place, stop, or scale an engine on its own.** Every engine loads when Lemonade does, and an idle engine holds its GTT.
 - **An OOM kill in the pod ends every engine on the host.**
 
@@ -29,7 +29,7 @@ Control joins each ready engine pod to the Lemonade on its host, and the gateway
 
 ### Scale to zero
 
-KEDA's `metrics-api` trigger reads the gateway's demand for each engine, running plus waiting requests, every 2 seconds, with `minReplicaCount: 0` and a cooldown of 300 seconds. A gauge of running requests alone would scale a busy engine to zero. [The queue's hold](queue-by-band.md#admission) covers the wait from zero: scheduling, then loading a model already on the host. KEDA is a documented, pinned prerequisite, like cert-manager; without it, engines stay at one replica.
+KEDA, Kubernetes' event-driven autoscaler, reads the gateway's demand for each engine, running plus waiting requests, through its `metrics-api` trigger every 2 seconds, with `minReplicaCount: 0` and a cooldown of 300 seconds. A gauge of running requests alone would scale a busy engine to zero. [The queue's hold](queue-by-band.md#admission) covers the wait from zero: scheduling, then loading a model already on the host. KEDA is a documented, pinned prerequisite, like cert-manager; without it, engines stay at one replica.
 
 ### Engines nobody claims
 
@@ -42,7 +42,7 @@ On a Strix Halo (Ryzen AI Max+ 395, 128 GB), with Vulkan:
 - **Engines in one Lemonade pod.** One Lemonade pod ran a separate engine per registered name once `max_loaded_models` was raised from its default of 1.
 - **Each engine holds its own weights.** A second Qwen3-4B engine at 8,192 tokens added 3,645 MiB of GTT, and a second Qwen3-30B-A3B engine 18,412 MiB, so scaling idle engines to zero frees real memory.
 
-Scaling from zero isn't measured, and the test of sharing the GPU across pods hasn't run. With a pod per engine, lemon8s's threat analysis rates a compromised engine reaching another label's engine as low likelihood, against medium with the shared pod.
+Scaling from zero isn't measured, and the test of sharing the GPU across pods hasn't run. With a pod per engine, a compromised engine reaches another label's engine only by escaping its pod, not just its process.
 
 ## Open questions
 

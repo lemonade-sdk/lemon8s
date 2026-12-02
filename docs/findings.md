@@ -206,7 +206,7 @@ Then [What we haven't measured](#what-we-havent-measured).
 
 ## 3. What does keeping labels apart cost?
 
-In the first release, each label gets its own engines, and the prompt cache is shared only within a label. The first two findings show why labels need separate engines, and what the alternative, turning the cache off, would cost within a label.
+In the first release, each label gets its own engines, and the prompt cache is shared only within a label (planned; on main, the gateway turns the cache off on every request). The first two findings show why labels need separate engines, and what the alternative, turning the cache off, would cost within a label.
 
 ### A shared engine tells one person whether another person sent a given prompt
 

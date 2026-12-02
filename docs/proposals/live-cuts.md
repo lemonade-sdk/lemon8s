@@ -5,7 +5,7 @@ Status: on the [roadmap](../../ROADMAP.md#live-cuts-and-honest-stream-endings), 
 ## The problem
 
 In the first release, revocation reaches new requests at once, and streams only at their end ([design.md](../design.md#revocation-on-main)):
-- **A revoked key's current answer runs to its end.** Closing a key, its expiry, deleting its person, or narrowing their clearance refuses the key's next request, but an answer already streaming continues. Its bound is its `max_tokens` over the decode rate: 457 s for Claude Code's default of 32,000 output tokens at 70.0 tok/s, the decode rate of Qwen3-4B-Instruct-2507 Q4_K_M with the engine alone on a Strix Halo (derived).
+- **A revoked key's current answer runs to its end.** Closing a key, its expiry, deleting its person, or narrowing their clearance refuses the key's next request, but an answer already streaming continues. Its bound is its `max_tokens` over the decode rate: minutes, for Claude Code's 32,000 output tokens ([derived in design.md](../design.md#bounds-before-and-after-the-key-on-main)).
 - **A stream's ending says little.** The gateway decides whether a stream ended whole from the HTTP body alone: its end, an error, or 60 seconds of silence. It doesn't check for each format's last event, so a stream the engine ends early, but cleanly, passes as whole.
 
 Control already does the hard part. Whenever a Session, a User, a clearance, a ModelDeployment, a Model, or a Node changes, it re-checks every open request and returns the ones that no longer pass, each with its reason. The gateway uses that today to withhold answers that aren't streamed. This proposal delivers the same cuts to streams.
@@ -69,5 +69,5 @@ These aren't claims about lemon8s's gateway until the measurement above runs. Am
 ## What brings it in
 
 Either:
-- a team policy that sets a revocation bound below the 457 s above;
+- a team policy that sets a revocation bound below that output time;
 - the first revocation with a stream open.
