@@ -26,7 +26,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use control::crd::definitions;
-use jiff::SignedDuration;
+use k8s_openapi::jiff::SignedDuration;
 
 use crate::config::{Flags, Settings};
 use crate::install::{Host, Options, Os};
