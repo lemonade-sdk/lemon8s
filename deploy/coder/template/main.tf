@@ -27,6 +27,18 @@ variable "context_tokens" {
   description = "The ctxSize of the engine that serves the model, so Claude Code knows how much its context holds."
 }
 
+variable "max_output_tokens" {
+  type        = number
+  description = "The most tokens Claude Code asks for in one answer, which it keeps room for inside context_tokens."
+  default     = 4096
+}
+
+variable "gateway" {
+  type        = string
+  description = "The Lemonetes gateway's address, https://RELEASE.NAMESPACE.svc:PORT for its chart's release."
+  default     = "https://lemonade.lemonade.svc:13303"
+}
+
 data "coder_workspace" "me" {}
 data "coder_workspace_owner" "me" {}
 
@@ -37,7 +49,7 @@ locals {
     "app.kubernetes.io/instance" = local.name
   }
   claude_code = {
-    ANTHROPIC_BASE_URL                       = "https://lemonade.lemonade.svc:13303"
+    ANTHROPIC_BASE_URL                       = var.gateway
     NODE_EXTRA_CA_CERTS                      = "/etc/lemon3s/ca.crt"
     ANTHROPIC_MODEL                          = var.model
     ANTHROPIC_DEFAULT_OPUS_MODEL             = var.model
@@ -45,6 +57,7 @@ locals {
     ANTHROPIC_DEFAULT_HAIKU_MODEL            = var.model
     CLAUDE_CODE_SUBAGENT_MODEL               = var.model
     CLAUDE_CODE_MAX_CONTEXT_TOKENS           = tostring(var.context_tokens)
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS            = tostring(var.max_output_tokens)
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"

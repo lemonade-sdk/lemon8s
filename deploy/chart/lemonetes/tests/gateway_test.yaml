@@ -189,7 +189,7 @@ tests:
           value:
             node: node-a
             model: lemonade-qwen3-0.6b-6791c231
-            trustedFor: [legal, finance]
+            trustedFor: [finance, legal]
             engineService: {name: lemonade-lemonade}
 
   - it: makes a new Model and new ModelDeployments when a pin changes, since neither can change in place
@@ -264,7 +264,7 @@ tests:
           value: lemonade-qwen3-0.6b-6791c231
         documentIndex: 1
 
-  - it: keeps an engine's name when its tags or its model's approvals are only reordered or repeated
+  - it: keeps an engine's name and spec when its tags or its model's approvals are only reordered or repeated, since neither can change in place
     template: engines.yaml
     set:
       models:
@@ -289,6 +289,10 @@ tests:
       - equal:
           path: metadata.name
           value: lemonade-finance-0110d17a
+        documentIndex: 1
+      - equal:
+          path: spec.trustedFor
+          value: [finance]
         documentIndex: 1
 
   - it: gives two models whose names differ only in case objects of their own
@@ -757,7 +761,7 @@ tests:
         template: gateway.yaml
         documentIndex: 3
 
-  - it: runs the gateway locked down, ready over HTTPS, Guaranteed, and with its priority
+  - it: runs the gateway locked down, ready and live over HTTPS, Guaranteed, and with its priority
     template: gateway.yaml
     documentIndex: 3
     asserts:
@@ -770,8 +774,13 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
           value: {path: /readyz, port: https, scheme: HTTPS}
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].livenessProbe
+          value:
+            httpGet: {path: /livez, port: https, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
       - equal:
           path: spec.template.spec.containers[0].resources.limits
           value: {cpu: "1", memory: 1Gi}

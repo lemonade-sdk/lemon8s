@@ -275,7 +275,7 @@ jobs:
 
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
         timeout-minutes: 20
-        run: bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci
+        run: bash deploy/coder/demo.sh --distribution k3s --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci --release lemonade
 
       - name: Roll back to the base chart
         if: steps.base.outputs.chart
@@ -377,7 +377,7 @@ jobs:
 
       - name: The agents playbook's demo, with CI's own workspace in place of Claude Code's
         timeout-minutes: 20
-        run: bash deploy/coder/demo.sh --distribution rancher-desktop --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci
+        run: bash deploy/coder/demo.sh --distribution rancher-desktop --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci --release lemonade
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -452,7 +452,7 @@ jobs:
         env:
           KIND_CLUSTER_NAME: lemon3s
           K0S: docker exec -i k0s k0s
-        run: bash deploy/coder/demo.sh --distribution "$FLAVOR" --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci
+        run: bash deploy/coder/demo.sh --distribution "$FLAVOR" --workspace tests/e2e/workspace --gateway-image lemon3s-gateway:ci --release lemonade
 
       - name: Cluster state
         if: ${{ !success() }}
