@@ -10,7 +10,7 @@ Check: the pull request changes only those lines, and **Checks** passes. It fail
 
 The release notes are generated at the merge, from the pull requests merged since the last release, so first label any that break something `breaking`, and fixes `fix`. Merge when the checks pass.
 
-Check: **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the alpha warning and eight files attached: the chart, `lemonetes-<version>.tgz`; the `lemon3s` CLI for Linux, macOS, and Windows, each on amd64 and arm64; and `SHA256SUMS`. The chart pins the gateway's image, built for amd64 and arm64, by its digest.
+Check: **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the alpha warning and nine files attached: the chart, `lemonetes-<version>.tgz`; the `lemon3s` CLI for Linux, macOS, and Windows, each on amd64 and arm64; `NOTICES.html`, the licenses of the third-party code in the gateway and the CLI; and `SHA256SUMS`. The chart pins the gateway's image, built for amd64 and arm64, by its digest.
 
 ## 3. Publish
 

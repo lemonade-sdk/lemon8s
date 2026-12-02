@@ -182,9 +182,7 @@ jobs:
         run: cargo deny --log-level error check --show-stats
 
       - name: Notices
-        run: |
-          cargo about init
-          cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
+        run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
   comment-slop:
     name: Comment check

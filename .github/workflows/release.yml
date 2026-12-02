@@ -59,6 +59,8 @@ jobs:
             --output "type=oci,dest=$RUNNER_TEMP/image/gateway.tar,rewrite-timestamp=true" crates
           tar -xOf "$RUNNER_TEMP/image/gateway.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
           echo "The gateway's image is $IMAGE@$(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
+          # From the build's cache: the notices in the image, which the release attaches too.
+          docker buildx build --target notices --output "type=local,dest=$RUNNER_TEMP/image" crates
 
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
         if: ${{ !matrix.again }}
@@ -248,7 +250,7 @@ jobs:
             cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
           done
 
-      - name: Package the chart, with the gateway's image pinned by digest, and write the checksums
+      - name: Package the chart, with the gateway's image pinned by digest, add the notices, and write the checksums
         id: package
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonetes/Chart.yaml)
@@ -261,9 +263,10 @@ jobs:
           SOURCE_DATE_EPOCH=$epoch helm package deploy/chart/lemonetes -d "$RUNNER_TEMP/release"
           helm show chart "$RUNNER_TEMP/release/lemonetes-$version.tgz"
           helm show values "$RUNNER_TEMP/release/lemonetes-$version.tgz" | grep -xF "  image: $IMAGE:$version@$digest"
+          cp "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP/release/"
           cd "$RUNNER_TEMP/release"
-          LC_ALL=C sha256sum "lemonetes-$version.tgz" lemon3s-* | tee SHA256SUMS
-          [ "$(wc -l < SHA256SUMS)" = 7 ]
+          LC_ALL=C sha256sum "lemonetes-$version.tgz" lemon3s-* NOTICES.html | tee SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" = 8 ]
           {
             echo "version=$version"
             echo "epoch=$epoch"
@@ -313,6 +316,8 @@ jobs:
           Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonetes/blob/v$VERSION/README.md#try-it) steps, with \`lemonetes-$VERSION.tgz\` in place of \`oci://ghcr.io/lemonade-sdk/charts/lemonetes --version $VERSION\`.
 
           With \`gateway.enabled\`, the chart runs the gateway's image by its digest, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64. The \`lemon3s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, with every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart.
+
+          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI.
           EOF
           cat "$RUNNER_TEMP/notes/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -374,7 +379,7 @@ jobs:
           name: release
           path: ${{ runner.temp }}
 
-      - name: Draft a pre-release of this commit, with the chart, the CLI, the checksums, and generated notes
+      - name: Draft a pre-release of this commit, with the chart, the CLI, the notices, the checksums, and generated notes
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -452,7 +457,7 @@ jobs:
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      - name: Attest the chart's archive and the CLI
+      - name: Attest the chart's archive, the CLI, and the notices
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS

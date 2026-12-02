@@ -1,6 +1,7 @@
 # The gateway's image: docker build -t lemon3s-gateway crates
 # The CLI alone: docker build --target cli --output <directory> crates
 # The CLI for Windows: docker build --target cli-windows --output <directory> crates, or cli-windows-arm64 for Arm
+# The third-party notices alone: docker build --target notices --output <directory> crates
 # The image and the Linux CLI cross-compile, so --platform linux/amd64,linux/arm64 builds both on either.
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.0-slim-trixie@sha256:6f14b2b4b278ec0d50aa1d69541c304ce0f95e0f6268487aa9924af1c2e9aebe AS rust
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -77,7 +78,32 @@ RUN rustup target add aarch64-pc-windows-gnullvm; \
 FROM scratch AS cli-windows-arm64
 COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/lemon3s.exe /lemon3s.exe
 
+FROM scratch AS about-amd64
+ADD --checksum=sha256:3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 \
+    https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz /about.tar.gz
+FROM scratch AS about-arm64
+ADD --checksum=sha256:eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e \
+    https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-aarch64-unknown-linux-musl.tar.gz /about.tar.gz
+FROM about-$BUILDARCH AS about
+
+# The licenses of the crates in the gateway and the CLIs and of the runtimes linked into them, then Rust's own
+# notices for its standard library, which about.hbs takes as the partial rust-library.
+FROM rust AS build-notices
+COPY --from=about /about.tar.gz /tmp/
+RUN tar -xzf /tmp/about.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'; \
+    rm /tmp/about.tar.gz
+WORKDIR /src
+COPY . .
+RUN mkdir /about; \
+    cp about.hbs /about/; \
+    sed '1,/<body>/d; /<\/body>/,$d' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" > /about/rust-library.hbs; \
+    cargo about generate --fail --locked --name about -o /NOTICES.html /about
+
+FROM scratch AS notices
+COPY --from=build-notices /NOTICES.html /NOTICES.html
+
 FROM scratch
 COPY --from=build /lemon3s-gateway /lemon3s-gateway
+COPY --from=build-notices /NOTICES.html /licenses/NOTICES.html
 USER 10002:10002
 ENTRYPOINT ["/lemon3s-gateway"]
