@@ -25,8 +25,8 @@ models: []
 engines: []
 
 # Requests each engine works on at once: the gateway sends each engine this many, and a llamacpp
-# engine's llama-server gets as many slots, each with the engine's ctxSize of context, so the KV
-# cache of every such engine is this many times its ctxSize.
+# or llamacpp-hrx engine's llama-server gets as many slots, each with the engine's ctxSize of
+# context, so the KV cache of every such engine is this many times its ctxSize.
 engineParallel: 4
 
 # Memory each engine's process takes on the host, beyond what the GPU holds, in MiB. With the
