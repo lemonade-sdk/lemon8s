@@ -235,7 +235,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 - **Limits:**
   - Only whole-prompt guesses were tested. llama-server reuses the longest matching run of tokens, which published attacks use to rebuild a prompt piece by piece; that wasn't tested.
   - A timing difference smaller than 2.1% wasn't tested.
-  - No answer carried another request's content: 0 of 192. That check, and the two flags, ran on b12109 on Vulkan only. [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992) reports a llama-server with `-np 4 --kv-unified` returning other requests' answers verbatim on gfx1151 with HIP.
+  - No answer carried another request's content: 0 of 192. That check, and the two flags, ran on b12109 on Vulkan only. [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992) reports a llama-server with `-np 4 --kv-unified` returning other requests' answers verbatim on gfx1151 with HIP; [a later test](#on-a-strix-halos-gpu-on-vulkan-and-rocm-no-answer-carried-another-requests-secret-in-150-runs-of-36-concurrent-requests-including-under-llamacpp-issue-25992s-conditions) found no such answer on Vulkan or ROCm under its conditions.
   - The cache is llama.cpp's, so the leak is a property of the engine, not of the device; only the Strix Halo was tested.
 - **What it means in the first release:** labels never share an engine. Within a label, anyone with a key at that label, or an agent running there, can make this check against anyone else at the label.
 - **Grade:** one session.
@@ -343,6 +343,32 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - A process per registered name wasn't checked for vLLM.
   - The kernel's isolation mode, which clears the GPU between processes, isn't tested.
   - Lemonade's two ROCm builds on gfx1151 only.
+- **Grade:** one session.
+
+### On a Strix Halo's GPU, on Vulkan and ROCm, no answer carried another request's secret in 150 runs of 36 concurrent requests, including under llama.cpp issue 25992's conditions
+
+- **Device:** the Strix Halo's GPU, on Vulkan and on ROCm.
+- **Evidence:** each run sent 36 requests at once through the gateway: 8 people at the label `{finance}` and 1 at `{finance, legal}`, each with their own key, each asking four ways (`/v1/chat/completions` and `/v1/messages`, streamed and not) for a random six-digit secret in that request's own system prompt. A run failed if any answer held another request's secret, if fewer than 9 in 10 answers held their own, or if the `{finance, legal}` person's engine was the `{finance}` engine.
+
+| Engine | Runs passed | Answers with another request's secret |
+| --- | --- | --- |
+| Vulkan, the chart's defaults | 50 of 50 | 0 |
+| ROCm, the chart's defaults | 50 of 50 | 0 |
+| ROCm with `--kv-unified`, beside a long prompt | 50 of 50 | 0 |
+
+- **The third engine** matched the conditions of [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992), which reports a llama-server with `-np 4 --kv-unified` on gfx1151 with HIP returning other requests' answers verbatim: 4 slots sharing one KV cache, and short requests beside a long one. Another key, also at `{finance}`, sent a prompt of about 9,800 tokens, one request after another, through the same engine for the whole 50 runs.
+- **The upstream fix is in Lemonade's ROCm build:** the issue was bisected to one llama.cpp commit, which [llama.cpp PR 28604](https://github.com/ggml-org/llama.cpp/pull/28604) reverted, merged on 2026-09-08 in place of the first proposed fix, [PR 25863](https://github.com/ggml-org/llama.cpp/pull/25863). Lemonade's ROCm llama-server b12223 was built from a commit of 2026-11-09 that descends from that merge.
+- **Conditions:**
+  - 2026-12-02, one session; the common conditions above.
+  - Lemonade 2026.48.3, with its llama-server b12233 on Vulkan, with `radv_clear_lds=true`, and b12223 on ROCm, each read from the running engine.
+  - The chart with the end-to-end tests' models and engines, [models.yaml](../tests/e2e/models.yaml) and [gateway.yaml](../tests/e2e/gateway.yaml): Qwen3-0.6B at Q4_0 for both labels, `ctxSize` 8,192 for `{finance}` and 4,096 for `{finance, legal}`, and the chart's default `engineParallel` of 4.
+  - The third engine: `engineParallel` 4 for every engine and `--kv-unified` in the model's recipe options, so `{finance}`'s llama-server ran with `--ctx-size 32768 --parallel 4 --kv-unified`.
+- **Limits:**
+  - One session, and 50 runs per engine of one shape of prompt, with a 0.6B model.
+  - A leak shows only in an answer that completes within the test's timeouts and repeats a secret.
+  - No request was cut or dropped mid-answer, which [Live cuts](proposals/live-cuts.md) plans to test.
+  - Only llama.cpp, and only the Strix Halo.
+  - The test isn't in the repository's end-to-end tests yet, so CI doesn't run it.
 - **Grade:** one session.
 
 ### Within a label, conversations that outnumber an engine's slots evict each other's cache unless the host-memory cache can hold them
