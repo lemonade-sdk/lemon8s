@@ -5,6 +5,7 @@ import email.message
 import json
 import os
 import pathlib
+import secrets
 import subprocess
 import time
 import urllib.request
@@ -489,6 +490,105 @@ def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
         assert sorted(json.loads(trusted)) == tags, (deployment, trusted)
         granted.add(deployment)
     assert len(granted) == 2, granted
+
+
+def grants_at(label: str) -> int:
+    """How many grants to a session at `label` the gateway's whole log holds."""
+    count = 0
+    for line in kubectl("logs", "deploy/lemonade-gateway").splitlines():
+        try:
+            fields = json.loads(line).get("fields", {})
+        except json.JSONDecodeError:
+            continue
+        count += (
+            fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label
+        )
+    return count
+
+
+def gateway_metrics() -> str:
+    """The gateway's metrics, read through a port-forward to its metrics port."""
+    with subprocess.Popen(
+        [
+            "kubectl",
+            "-n",
+            "lemonade",
+            "port-forward",
+            "deploy/lemonade-gateway",
+            ":13310",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as forward:
+        try:
+            # kubectl prints "Forwarding from 127.0.0.1:<port> -> 13310" once it listens.
+            port = forward.stdout.readline().split(" -> ")[0].rsplit(":", 1)[1]
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/metrics", timeout=30
+            ) as response:
+                return response.read().decode()
+        finally:
+            forward.terminate()
+
+
+def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
+    gateway, model, keys
+):
+    nonce = secrets.token_hex(16)
+    prompt = f"Repeat this code exactly, and nothing else: {nonce} /no_think"
+    chat = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 64,
+        "enable_thinking": False,
+    }
+    granted = grants_at("finance")
+    for path, body in [
+        ("/v1/chat/completions", chat),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "max_output_tokens": 64,
+                "reasoning": {"effort": "none"},
+            },
+        ),
+        (
+            "/v1/messages",
+            {"model": model, "max_tokens": 64, "messages": chat["messages"]},
+        ),
+    ]:
+        status, answer, _ = gateway.call(path, body, key=keys["finance"])
+        assert status == 200, (path, answer)
+    request = gateway.request(
+        "/v1/chat/completions", {**chat, "stream": True}, key=keys["finance"]
+    )
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        assert answer.status == 200
+        answer.read()
+    status, refused, _ = gateway.call(
+        "/v1/chat/completions", {**chat, "ctx_size": 4096}, key=keys["finance"]
+    )
+    assert status == 400, refused
+    assert refused["error"]["code"] == "operator_field", refused
+    secret = [nonce, *keys.values()]
+    log = kubectl("logs", "deploy/lemonade-gateway")
+    leaked = [line for line in log.splitlines() if any(s in line for s in secret)]
+    assert not leaked, leaked
+    assert grants_at("finance") >= granted + 4, (
+        "no grants at finance from these requests"
+    )
+    metrics = gateway_metrics()
+    people = kubectl("get", "users.l8s.io", "-o", "jsonpath={.items[*].metadata.name}")
+    assert people, "no Users to look for"
+    words = set(metrics.replace('"', " ").replace(",", " ").replace("=", " ").split())
+    leaked = [line for line in metrics.splitlines() if any(s in line for s in secret)]
+    leaked += sorted(words & set(people.split()))
+    assert not leaked, leaked
+    assert 'route="messages",tags="finance",outcome="ok"' in metrics, metrics
 
 
 @pytest.mark.parametrize(
