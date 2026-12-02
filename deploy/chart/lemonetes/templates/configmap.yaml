@@ -6,4 +6,4 @@ metadata:
   labels:
     {{- include "lemon3s.labels" . | nindent 4 }}
 data:
-  {{- pick $files "defaults.json" | toYaml | nindent 2 }}
+  {{- omit $files "download.json" | toYaml | nindent 2 }}

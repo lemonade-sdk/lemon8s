@@ -42,7 +42,9 @@ spec:
             - -c
             - |
               set -eu
-              api="https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/{{ .Release.Name }}"
+              host=$KUBERNETES_SERVICE_HOST
+              case $host in *:*) host="[$host]" ;; esac
+              api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/{{ .Release.Name }}"
               call() {
                 curl -sS --fail-with-body --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
                   -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" "$@"
