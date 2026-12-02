@@ -67,7 +67,7 @@ Lemonade runs with its `offline` setting on, and a NetworkPolicy lets its pod re
 
 1. Before an upgrade or rollback, a Job stops Lemonade and waits for its pod to go. A first install creates Lemonade stopped instead.
 2. The download Job takes Lemonade's devices and volume, runs Lemonade itself to download the models the volume doesn't have yet, with the engine builds their recipes need, and checks that each llama.cpp model's files are exactly the ones pinned, and that each matches its pin.
-3. Helm applies the release, and a last Job starts Lemonade, which serves each model under its name.
+3. Helm applies the release, and a last Job starts Lemonade, whose pod checks the pins again before Lemonade serves each model under its name.
 
 ```yaml
 models:
@@ -94,9 +94,9 @@ helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
   - A file's pin is the SHA-256 Hugging Face lists as its `lfs.oid`, as in `curl -s "https://huggingface.co/api/models/unsloth/Qwen3-0.6B-GGUF/tree/main?recursive=true"`.
   - A file with no `lfs` entry isn't in LFS, so pin it with `sha256sum` on a downloaded copy.
   - Quote each pin, so that YAML reads it as text.
-- **Cost of the check:** files are checked each time the Job runs, at every upgrade. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds. That's on local NVMe; network storage takes longer.
-- **The check runs in the Job,** not when Lemonade starts. Lemonade can't download, so a model's files change only through the Job, though anyone with the API key can delete a model. To check the files again, upgrade with `--reset-then-reuse-values`.
-- **A file that differs from its pin:** the Job fails at once, and so does the upgrade, which leaves Lemonade stopped. `kubectl -n lemonade logs job/lemonade-download` shows the file's `FAILED` line, and `helm -n lemonade rollback lemonade` returns to the models before. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. Check the pin, or download the model again:
+- **Cost of the check:** files are checked each time the Job runs, at every upgrade, and each time Lemonade's pod starts. Hashing runs at about 1.9 GB/s on a Strix Halo, so a 20 GB model adds about 10 seconds. That's on local NVMe; network storage takes longer.
+- **A model deleted through Lemonade's API** keeps Lemonade's pod from starting again, since its files no longer match its pins, until an upgrade downloads it again.
+- **A file that differs from its pin:** the Job fails at once, and so does the upgrade, which leaves Lemonade stopped. `kubectl -n lemonade logs job/lemonade-download` shows the file's `FAILED` line, and `helm -n lemonade rollback lemonade` returns to the models before. Hugging Face's copy may have changed since you took the pin, and Lemonade can't download an older revision. A file changed since the download keeps Lemonade's pod from starting instead, and `kubectl -n lemonade logs deploy/lemonade -c download` shows its `FAILED` line. Check the pin, or download the model again:
   1. Remove it from `models` and upgrade.
   2. Run `kubectl -n lemonade exec deploy/lemonade -- lemonade delete user.<name>`.
   3. Add it back.

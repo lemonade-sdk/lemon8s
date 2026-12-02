@@ -78,6 +78,9 @@ tests:
       - equal:
           path: spec.template.spec.restartPolicy
           value: Never
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "lemon8s: \$id differs from its pins\. [^\n]*"\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\nfor engine in '
 
   - it: installs the engine build each declared recipe needs, once
     template: download.yaml
@@ -366,16 +369,25 @@ tests:
       - notExists:
           path: spec.egress
 
-  - it: runs Lemonade offline, with only its settings in its ConfigMap
+  - it: runs Lemonade offline, with the pins its pod checks before it starts
     template: configmap.yaml
     asserts:
       - equal:
-          path: data
-          value:
-            defaults.json: |
-              {
-                "llamacpp": {
-                  "backend": "auto"
-                },
-                "offline": true
-              }
+          path: data["defaults.json"]
+          value: |
+            {
+              "llamacpp": {
+                "backend": "auto"
+              },
+              "offline": true
+            }
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Qwen3-0.6B main model-0-main.sha256
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Qwen3-0.6B-Q4_0.gguf
+      - notExists:
+          path: data["download.json"]

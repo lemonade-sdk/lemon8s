@@ -1,4 +1,4 @@
-"""The download Job: Lemonade takes turns with it, reaches nothing itself, and stays stopped when it fails."""
+"""The download Job: Lemonade takes turns with it, reaches nothing itself, stays stopped when it fails, and doesn't start on a file changed since."""
 
 import copy
 import datetime
@@ -12,6 +12,8 @@ from conftest import kubectl
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemon8s"
 LEMONADE = "app.kubernetes.io/component=lemonade"
+# Flips the lowest bit of a file's last byte, so a second run restores it.
+FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -130,6 +132,106 @@ def test_a_wrong_pin_fails_the_upgrade_and_lemonade_stays_stopped(tmp_path, decl
         assert kubectl("get", "pods", "-l", LEMONADE, "-o", "name") == ""
     finally:
         roll_back()
+    started_after_download()
+
+
+def test_a_file_changed_after_the_download_keeps_lemonade_from_starting(declared):
+    name = declared[0]["name"]
+    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
+    listed = kubectl(
+        "exec",
+        "deploy/lemonade",
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
+        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
+    )
+    (path,) = [
+        file["path"]
+        for file in json.loads(listed)["files"]
+        if file["path"].endswith(f"/{pinned}")
+    ]
+    # Lemonade's own container can write the volume, as an engine it runs could.
+    kubectl("exec", "deploy/lemonade", "-c", "lemonade", "--", "perl", "-e", FLIP, path)
+    try:
+        kubectl("delete", "pods", "-l", LEMONADE)
+        kubectl(
+            "wait",
+            "pods",
+            "-l",
+            LEMONADE,
+            "--for=jsonpath={.status.initContainerStatuses[0].state.waiting.reason}=CrashLoopBackOff",
+            "--timeout=3m",
+        )
+        (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))[
+            "items"
+        ]
+        (checked,) = pod["status"]["initContainerStatuses"]
+        assert checked["lastState"]["terminated"]["exitCode"] == 2, checked
+        # The kubelet keeps only the last run of an init container, so not --previous.
+        log = kubectl("logs", pod["metadata"]["name"], "-c", "download")
+        assert f"{pinned}: FAILED" in log, log
+        assert f"lemon8s: user.{name} differs from its pins" in log, log
+        assert "running" not in pod["status"]["containerStatuses"][0]["state"], pod
+    finally:
+        image = kubectl(
+            "get",
+            "deploy/lemonade",
+            "-o",
+            "jsonpath={.spec.template.spec.containers[0].image}",
+        )
+        restore = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "lemonade-restore"},
+            "spec": {
+                "restartPolicy": "Never",
+                "securityContext": {
+                    "runAsNonRoot": True,
+                    "runAsUser": 10001,
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+                "containers": [
+                    {
+                        "name": "restore",
+                        "image": image,
+                        "command": ["perl", "-e", FLIP, path],
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
+                        "volumeMounts": [
+                            {"name": "data", "mountPath": "/var/lib/lemonade"}
+                        ],
+                    }
+                ],
+                "volumes": [
+                    {
+                        "name": "data",
+                        "persistentVolumeClaim": {"claimName": "lemonade-models"},
+                    }
+                ],
+            },
+        }
+        subprocess.run(
+            ["kubectl", "-n", "lemonade", "create", "-f", "-"],
+            input=json.dumps(restore),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        kubectl(
+            "wait",
+            "pod/lemonade-restore",
+            "--for=jsonpath={.status.phase}=Succeeded",
+            "--timeout=3m",
+        )
+        kubectl("delete", "pod/lemonade-restore")
+        kubectl("delete", "pods", "-l", LEMONADE)
+        kubectl("rollout", "status", "deploy/lemonade", "--timeout=5m")
     started_after_download()
 
 
