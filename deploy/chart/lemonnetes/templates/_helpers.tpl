@@ -1,3 +1,23 @@
+{{- /* The models in values, as JSON: each a full entry, or a name from the chart's catalog.yaml. */}}
+{{- define "l8s.models" -}}
+{{- $catalog := dict }}
+{{- range (.Files.Get "catalog.yaml" | fromYaml).models }}
+{{- $_ := set $catalog .name . }}
+{{- end }}
+{{- $models := list }}
+{{- range .Values.models }}
+{{- if kindIs "string" . }}
+{{- if not (hasKey $catalog .) }}
+{{- fail (printf "models names %s, which isn't in the chart's catalog.yaml; declare it with its pins, as the playbook's Declare models section shows" .) }}
+{{- end }}
+{{- $models = append $models (get $catalog .) }}
+{{- else }}
+{{- $models = append $models . }}
+{{- end }}
+{{- end }}
+{{- toJson $models }}
+{{- end }}
+
 {{- define "l8s.selectorLabels" -}}
 app.kubernetes.io/name: l8s
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -202,7 +222,7 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- $root := index . 0 }}
 {{- $name := index . 1 }}
 {{- $fixed := "" }}
-{{- range $root.Values.models }}
+{{- range include "l8s.models" $root | fromJsonArray }}
 {{- if eq .name $name }}
 {{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray)) }}
 {{- end }}
@@ -217,7 +237,7 @@ otherwise every tag its engines serve. */}}
 {{- $name := index . 1 }}
 {{- $approved := list }}
 {{- $explicit := false }}
-{{- range $root.Values.models }}
+{{- range include "l8s.models" $root | fromJsonArray }}
 {{- if and (eq .name $name) (hasKey . "approvedFor") }}
 {{- $explicit = true }}
 {{- $approved = .approvedFor | default list }}
@@ -287,9 +307,10 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- if and .Values.engines (not (hasKey (.Values.settings | default dict) "max_loaded_models")) }}
 {{- $_ := set $defaults "max_loaded_models" (len .Values.engines) }}
 {{- end }}
+{{- $declared := include "l8s.models" . | fromJsonArray }}
 {{- $names := dict }}
 {{- $models := dict }}
-{{- range .Values.models }}
+{{- range $declared }}
 {{- if hasKey $names .name }}
 {{- fail (printf "models lists %s twice" .name) }}
 {{- end }}
@@ -311,7 +332,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
 {{- end }}
 {{- $pinned := list }}
-{{- range $i, $model := .Values.models }}
+{{- range $i, $model := $declared }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
 {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}

@@ -12,13 +12,13 @@ tests:
       - matchRegexRaw:
           pattern: "kubectl -n ai rollout status deploy/team-ai\n"
       - matchRegexRaw:
-          pattern: "kubectl -n ai exec deploy/team-ai -- lemonade load "
-      - matchRegexRaw:
           pattern: "kubectl -n ai port-forward svc/team-ai 13310 "
       - matchRegexRaw:
           pattern: "OPENAI_BASE_URL=http://localhost:13310/v1\n"
       - matchRegexRaw:
           pattern: "kubectl -n ai get secret team-ai-api-key -o "
+      - notMatchRegexRaw:
+          pattern: "lemonade load"
 
   - it: reads the key from a Secret of your own
     set:
@@ -31,21 +31,10 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: "Declare some as the playbook's \"Declare models\" section shows"
-      - matchRegexRaw:
-          pattern: "lemonade load <a model in models>\n"
 
-  - it: loads the first declared model
+  - it: asks for no models once one is declared
     set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      models: [Qwen3-0.6B]
     asserts:
-      - matchRegexRaw:
-          pattern: "lemonade load Qwen3-0.6B\n"
       - notMatchRegexRaw:
           pattern: "Declare some"

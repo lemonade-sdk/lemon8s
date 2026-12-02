@@ -36,7 +36,7 @@ On Windows, Lemonnetes runs on the CPU in [Rancher Desktop](https://rancherdeskt
 2. In Git Bash, which comes with Git for Windows, follow the README's steps 2 and 3, but install Lemonnetes with no devices and Lemonade's CPU backend:
 
    ```bash
-   helm install lemonade deploy/chart/lemonnetes --namespace lemonade -f models.yaml --set devices=null --set backend=cpu
+   helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set "models={Qwen3-4B-Instruct-2507}" --set devices=null --set backend=cpu
    ```
 
 The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 doesn't offer the NPU. The gateway works there too; its step 1 in [Give each person a key](#give-each-person-a-key-through-the-gateway) says how to build it on Windows.
@@ -65,7 +65,7 @@ The volume's size and storage class are set at install, and an upgrade can't cha
 
 ## Declare models
 
-Lemonade runs with its `offline` setting on, and a NetworkPolicy lets its pod reach nothing, so it serves only the models you declare. List them in a values file, each llama.cpp model with the SHA-256 of every file it loads. A download Job, the only pod that reaches the internet, takes turns with Lemonade, through Helm's hooks:
+Lemonade runs with its `offline` setting on, and a NetworkPolicy lets its pod reach nothing, so it serves only the models you declare. List them in a values file, each llama.cpp model with the SHA-256 of every file it loads, or by a name from the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml), which pins about a dozen, such as `models: [Qwen3-4B-Instruct-2507, Qwen3-Embedding-0.6B]`. A full entry under a catalog name takes the catalog's place. A download Job, the only pod that reaches the internet, takes turns with Lemonade, through Helm's hooks:
 
 1. Before an upgrade or rollback, a Job stops Lemonade and waits for its pod to go. A first install creates Lemonade stopped instead.
 2. The download Job takes Lemonade's devices and volume, runs Lemonade itself to download the models the volume doesn't have yet, with the engine builds their recipes need, and checks that each llama.cpp model's files are exactly the ones pinned, and that each matches its pin.
@@ -200,7 +200,7 @@ The gateway serves HTTPS on port 13308 to apps on other machines. Each person ge
 
    ```bash
    kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonnetes/crds/
-   helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values -f models.yaml -f engines.yaml \
+   helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values -f engines.yaml \
      --set gateway.enabled=true --set gateway.image=l8s-gateway:dev --set "tls.ipAddresses={<the host's IP address>}" \
      --set "node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}')"
    kubectl -n lemonade rollout status deploy/lemonade-gateway

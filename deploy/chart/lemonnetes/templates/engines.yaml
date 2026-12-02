@@ -6,7 +6,7 @@
 {{- range .Values.engines }}
 {{- $_ := set $served .model true }}
 {{- end }}
-{{- range .Values.models }}
+{{- range include "l8s.models" $ | fromJsonArray }}
 {{- if hasKey $served .name }}
 ---
 apiVersion: l8s.io/v1alpha1
