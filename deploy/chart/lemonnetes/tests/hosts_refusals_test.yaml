@@ -174,3 +174,14 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "this install runs on one host, and an upgrade can't add hosts"
+
+  - it: refuses two hosts whose Node names make the same object names
+    set:
+      hosts:
+        - {node: host.a, devices: null}
+        - {node: host-a, devices: null}
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "hosts host.a and host-a would share the name host-a"

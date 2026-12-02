@@ -168,9 +168,14 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- end }}
 {{- $_ := set $names .name true }}
 {{- end }}
+{{- $suffixes := dict }}
 {{- range .Values.hosts }}
 {{- $host := .node }}
 {{- $suffix := regexReplaceAll "[^a-z0-9-]+" (lower .node) "-" | trimAll "-" }}
+{{- if hasKey $suffixes $suffix }}
+{{- fail (printf "hosts %s and %s would share the name %s in their objects' names; Node names that differ only in case or punctuation can't both be hosts" (get $suffixes $suffix) .node $suffix) }}
+{{- end }}
+{{- $_ := set $suffixes $suffix .node }}
 {{- $service := printf "%s-lemonade-%s" $.Release.Name $suffix }}
 {{- if gt (len $service) 63 }}
 {{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" .node $service) }}
