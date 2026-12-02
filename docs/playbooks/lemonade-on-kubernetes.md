@@ -285,7 +285,7 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 
 ## Troubleshooting
 
-**An app gets an error from the gateway.** Its `error.code` says why:
+**An app gets an error from the gateway.** Its `error.code` says why; on `/v1/messages`, the error is in Anthropic's shape, and its `error.message` starts with the code:
 
 | Status | Codes | What to do |
 | --- | --- | --- |

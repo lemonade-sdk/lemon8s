@@ -550,7 +550,9 @@ def test_the_messages_api_refuses_the_operators_fields(
         gateway, {"model": model, **MESSAGE, field: value}, keys["finance"]
     )
     assert status == 400, refused
-    assert refused["error"]["code"] == "operator_field", refused
+    assert refused["type"] == "error", refused
+    assert refused["error"]["type"] == "invalid_request_error", refused
+    assert refused["error"]["message"].startswith("operator_field: "), refused
     assert label(headers)["confidentiality"] == ["finance"]
 
 

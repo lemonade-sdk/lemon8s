@@ -116,10 +116,24 @@ fn full(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) 
     response
 }
 
-/// A refusal in the shape `OpenAI` clients parse.
-fn refused(refusal: &Refusal) -> Response<Body> {
-    let body =
-        json!({"error": {"message": refusal.message, "type": "lemon8s", "code": refusal.code}});
+/// A refusal in the shape `OpenAI` clients parse, or Anthropic's on the Messages API, whose type
+/// its clients read the status by and whose message carries the code.
+fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
+    let body = if anthropic {
+        let kind = match refusal.status {
+            StatusCode::UNAUTHORIZED => "authentication_error",
+            StatusCode::FORBIDDEN => "permission_error",
+            StatusCode::NOT_FOUND => "not_found_error",
+            StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
+            StatusCode::SERVICE_UNAVAILABLE => "overloaded_error",
+            status if status.is_server_error() => "api_error",
+            _ => "invalid_request_error",
+        };
+        let message = format!("{}: {}", refusal.code, refusal.message);
+        json!({"type": "error", "error": {"type": kind, "message": message}})
+    } else {
+        json!({"error": {"message": refusal.message, "type": "lemon8s", "code": refusal.code}})
+    };
     full(refusal.status, "application/json", body.to_string())
 }
 
@@ -167,6 +181,7 @@ impl Gateway {
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
     {
+        let anthropic = request.uri().path() == "/v1/messages";
         let route = match (request.method(), request.uri().path()) {
             (&Method::GET, "/readyz") => {
                 return Ok(match self.control.current() {
@@ -179,18 +194,24 @@ impl Gateway {
             (&Method::POST, "/v1/responses") => Some(Route::Responses),
             (&Method::POST, "/v1/messages") => Some(Route::Messages),
             (_, "/v1/models" | "/v1/chat/completions" | "/v1/responses" | "/v1/messages") => {
-                return Ok(refused(&Refusal::new(
-                    StatusCode::METHOD_NOT_ALLOWED,
-                    "method_not_allowed",
-                    "this route doesn't take that method",
-                )));
+                return Ok(refused(
+                    &Refusal::new(
+                        StatusCode::METHOD_NOT_ALLOWED,
+                        "method_not_allowed",
+                        "this route doesn't take that method",
+                    ),
+                    anthropic,
+                ));
             }
             _ => {
-                return Ok(refused(&Refusal::new(
-                    StatusCode::NOT_FOUND,
-                    "route_not_served",
-                    "the gateway serves /v1/chat/completions, /v1/responses, /v1/messages, and /v1/models",
-                )));
+                return Ok(refused(
+                    &Refusal::new(
+                        StatusCode::NOT_FOUND,
+                        "route_not_served",
+                        "the gateway serves /v1/chat/completions, /v1/responses, /v1/messages, and /v1/models",
+                    ),
+                    false,
+                ));
             }
         };
         let headers = request.headers();
@@ -210,7 +231,7 @@ impl Gateway {
             .map(KeyHash::of);
         // A caller without a valid key gets its refusal and loses the connection.
         let unauthenticated = |refusal: &Refusal| {
-            let mut response = refused(refusal);
+            let mut response = refused(refusal, anthropic);
             response
                 .headers_mut()
                 .insert(CONNECTION, HeaderValue::from_static("close"));
@@ -228,7 +249,7 @@ impl Gateway {
             Some(route) => self
                 .forward(route, key, request)
                 .await
-                .unwrap_or_else(|refusal| refused(&refusal)),
+                .unwrap_or_else(|refusal| refused(&refusal, anthropic)),
         };
         // Once the session is known, every answer carries its label, refusals included.
         Ok(labeled(response, &label))
@@ -248,7 +269,7 @@ impl Gateway {
                 let body = json!({"object": "list", "data": data});
                 full(StatusCode::OK, "application/json", body.to_string())
             }
-            Err(reply) => refused(&reply.into()),
+            Err(reply) => refused(&reply.into(), false),
         }
     }
 
@@ -367,11 +388,14 @@ impl Gateway {
             })
             .clone();
         let busy = || {
-            let mut busy = refused(&Refusal::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "engine_busy",
-                "the model's engine for this key is busy; try again shortly",
-            ));
+            let mut busy = refused(
+                &Refusal::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "engine_busy",
+                    "the model's engine for this key is busy; try again shortly",
+                ),
+                route == Route::Messages,
+            );
             busy.headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from_static("1"));
             busy
@@ -1079,6 +1103,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unknown.headers()[CONNECTION], "close");
+    }
+
+    #[tokio::test]
+    async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_message() {
+        let gateway = Arc::new(Gateway::new(
+            control().0,
+            "lemonade-key".to_owned(),
+            Box::new(|_| String::new()),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        ));
+        let call = |path: &str, key: &str, body: &'static str| {
+            Request::post(path)
+                .header("x-api-key", key)
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap()
+        };
+        for (key, body, status, kind, code) in [
+            (
+                KEY,
+                r#"{"model": "Qwen3-0.6B", "messages": [], "ctx_size": 4096}"#,
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "operator_field",
+            ),
+            (
+                "l8s-unknown",
+                "{}",
+                StatusCode::UNAUTHORIZED,
+                "authentication_error",
+                "invalid_api_key",
+            ),
+            (
+                KEY,
+                r#"{"model": "Other", "messages": []}"#,
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                "no_deployment_for_label",
+            ),
+        ] {
+            let response = gateway
+                .clone()
+                .handle(call("/v1/messages", key, body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let refusal: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(refusal["type"], "error", "{refusal}");
+            assert_eq!(refusal["error"]["type"], kind, "{refusal}");
+            let message = refusal["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with(&format!("{code}: ")), "{refusal}");
+        }
+        let chat = gateway
+            .handle(call("/v1/chat/completions", "l8s-unknown", "{}"))
+            .await
+            .unwrap();
+        let body = chat.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(refusal["error"]["code"], "invalid_api_key", "{refusal}");
     }
 
     #[tokio::test]
