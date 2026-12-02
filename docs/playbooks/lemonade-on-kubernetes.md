@@ -177,6 +177,8 @@ This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI t
 
    After each install and upgrade, `kubectl -n lemonade get l8smodel` shows whether zot holds every image of each served model, in its `Available` condition: `True` with reason `InRegistry`, or `False` with reason `NotInRegistry`, whose message names the images zot lacks. kube-state-metrics' custom-resource configuration can export the condition to a dashboard.
 
+Install and upgrade several hosts with the Helm CLI. The chart reads the cluster as it renders, for the registry's push password, which it makes once and keeps, and for whether a ROCm host already runs its family's build. A tool that renders without the cluster, as GitOps tools do, would make a new password at every render and build every ROCm family at every sync, stopping its host each time. With such a tool, make the password yourself, in a Secret with `password` and `htpasswd`, as `htpasswd -nbB l8s-push <password>` prints it, name it in `registry.existingSecret` and in place of `l8s-registry-htpasswd` in `zot.externalSecrets`, and leave ROCm hosts out.
+
 An install on one host can't become one on several hosts by an upgrade, since the download Job runs before the registry exists, and the chart refuses it. Uninstall it with `helm -n lemonade uninstall lemonade`, which keeps its models' volume, `lemonade-models`, for the download Job to use again, then install as above.
 
 Each host's Lemonade starts from values every time its pod starts, so a setting changed through a host's Lemonade lasts only until that pod restarts. Set settings in values instead, as [Change a setting](#change-a-setting) shows.
