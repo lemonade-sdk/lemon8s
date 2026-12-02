@@ -183,3 +183,22 @@ tests:
         documentSelector:
           path: kind
           value: Role
+
+  - it: stops a ROCm host's Lemonade when its pod's GPU isn't of the family its build is for
+    template: deployment.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\*" gfx1100 "\*\) ;;'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "but host host-c's family in values is gfx1100"
+
+  - it: checks no family on a host that isn't ROCm
+    template: deployment.yaml
+    documentIndex: 0
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: families=
