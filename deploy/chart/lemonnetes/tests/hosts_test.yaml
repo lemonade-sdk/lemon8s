@@ -6,6 +6,7 @@ templates:
   - engines.yaml
   - scale.yaml
   - download.yaml
+  - gateway.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -265,3 +266,14 @@ tests:
             name: data
             persistentVolumeClaim:
               claimName: lemonade-models
+
+  - it: runs the gateway on the server
+    template: gateway.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value:
+            - {key: metadata.name, operator: In, values: [server-a]}
