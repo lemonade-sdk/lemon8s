@@ -17,7 +17,7 @@ lemon8s runs [Lemonade](https://github.com/lemonade-sdk/lemonade), AMD's local L
 With the first release, a team can:
 
 - install the chart on one host, on any Kubernetes distribution in lemon8s's CI, on Linux or Windows;
-- serve models through Lemonade, with the recipes Lemonade serves on Linux from inside a pod ([which ones](#every-recipe-lemonade-serves-on-linux-planned)), and a separate engine for each label;
+- serve models through Lemonade, with the recipes Lemonade serves on Linux from inside a pod ([which ones](#every-recipe-lemonade-serves-on-linux-on-main-checks-planned)), and a separate engine for each label;
 - give each person a key of their own at one label, which an operator can revoke;
 - reach it over HTTPS from any client that speaks OpenAI's chat completions or Responses API, or Anthropic's Messages API, such as curl, the OpenAI SDKs, Open WebUI, Goose, Continue's chat, and Claude Code;
 - host any agent that runs from a container image, in a browser workspace per person, with the gateway as the agent's only path to a model.
@@ -49,9 +49,9 @@ flowchart TB
 
 ### The demo: Claude Code, hosted and answered by Lemonade (planned)
 
-A person opens their Coder workspace in a browser and runs `claude`. Claude Code runs in the workspace's container, and every model call goes to the gateway's `/v1/messages`, then through Lemonade's converter to a llama.cpp engine on the host's GPU. No cloud model is called, and the workspace reaches only the gateway, Coder, and cluster DNS. Anthropic doesn't support Claude Code against other models through a gateway, so the demo's checks are lemon8s's own. The the *Host agents with Coder* playbook (planned) playbook sets it up, from the files in `deploy/coder/`.
+A person opens their Coder workspace in a browser and runs `claude`. Claude Code runs in the workspace's container, and every model call goes to the gateway's `/v1/messages`, then through Lemonade's converter to a llama.cpp engine on the host's GPU. No cloud model is called, and the workspace reaches only the gateway, Coder, and cluster DNS. Anthropic doesn't support Claude Code against other models through a gateway, so the demo's checks are lemon8s's own. The *Host agents with Coder* playbook (planned) sets it up, from the files in `deploy/coder/`.
 
-A trial ran this path without the gateway, which doesn't serve `/v1/messages` yet. On kind v0.33.0, on a second Strix Halo's CPU, shared with other users, it hosted Claude Code 2.1.334 in a Coder 2.40.0 workspace under restricted Pod Security, with egress only to cluster DNS, Coder, and Lemonade 2026.48.3 (llama-server b12233), serving Qwen3-0.6B Q4_0 at a `ctx_size` of 32,768. Each check ran once:
+A trial ran this path without the gateway, which didn't serve `/v1/messages` yet. On kind v0.33.0, on a second Strix Halo's CPU, shared with other users, it hosted Claude Code 2.1.334 in a Coder 2.40.0 workspace under restricted Pod Security, with egress only to cluster DNS, Coder, and Lemonade 2026.48.3 (llama-server b12233), serving Qwen3-0.6B Q4_0 at a `ctx_size` of 32,768. Each check ran once:
 
 - Claude Code answered, and completed a task with its Write and Bash tools in 3 turns.
 - A repeated 9,460-token prompt reused 9,459 tokens from llama-server's prompt cache, and its first token came in 0.041 s, against 10.150 s for the first call.
@@ -102,9 +102,9 @@ Checked instead:
 - **Routing by subset,** where an engine trusted for `{finance, legal}` also serves `{finance}` keys. It saves weight copies, but puts two labels in one engine.
 - **One copy of the weights shared between engines.** Two processes shared one GPU buffer through dma-buf, but llama.cpp has no loader for one, and a model file can't be imported without a copy: libdrm's userptr takes only anonymous memory, and GGUF tensors are never 4 KiB-aligned.
 
-### The prompt cache, shared within a label (planned)
+### The prompt cache, shared within a label (on main)
 
-Within one label's engine, a request may reuse the cached prefix of any earlier request: later turns of a conversation process only what's new, and so do agents that resend the same instructions. The gateway leaves `cache_prompt` unset, so llama.cpp's default (on) applies, and refuses the cache and slot controls a client could send: `cache_prompt`, `id_slot`, and `n_cache_reuse`. On main, the gateway still forces `cache_prompt: false` on every request.
+Within one label's engine, a request may reuse the cached prefix of any earlier request: later turns of a conversation process only what's new, and so do agents that resend the same instructions. The gateway leaves `cache_prompt` unset, so llama.cpp's default (on) applies, and refuses the cache and slot controls a client could send: `cache_prompt`, `id_slot`, and `n_cache_reuse`. In CI, the same prompt sent twice at one label reused all but one token, and at another label none.
 
 Turning the cache off makes hosted agents impractical. On a Strix Halo, with two conversations alternating on one engine at 32K tokens, a later turn's median prefill took 45.0 s with the cache off against 0.13 s cached on Qwen3-4B (346×), and 54.2 s against 0.23 s on Qwen3-30B-A3B (236×), on llama-server b12233 with Vulkan and `-fa on`. These are preliminary, from a run still in progress. Coding agents' calls are mostly cache hits: across 43 developers' own Claude Code and Codex sessions (4,265 sessions and 357,161 model calls), 95.7% of input tokens were read from the providers' prompt caches (published by Zhu et al. as TraceLab, arXiv 2606.30560).
 
@@ -112,30 +112,30 @@ The cost is a risk within a label: anyone with a key at the label, or an agent r
 
 Checked instead:
 
-- **The cache off everywhere,** as on main: the cost above.
+- **The cache off everywhere,** at the cost above.
 - **A label per person** for need-to-know work, such as `{legal, alice}`. Each person gets an engine of their own, at a weight copy each, with no code; it suits a few people on small models.
 - **A cache per Session.** It keeps a conversation's reuse of its own history without sharing between people, and waits on a per-request key in llama.cpp (roadmap).
 
-### llama.cpp's host-memory cache, off (planned)
+### llama.cpp's host-memory cache, off (on main)
 
-llama.cpp engines run with `--cache-ram 0 --no-cache-idle-slots`. llama-server's prompt cache in host memory, 8 GiB per engine by default, can restore one conversation's content into another's answer with no attacker involved ([llama.cpp issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)). The flags stay until a Lemonade release ships the fix.
+llama.cpp engines, on the `llamacpp` and `llamacpp-hrx` recipes, run with `--cache-ram 0 --no-cache-idle-slots`. llama-server's prompt cache in host memory, 8 GiB per engine by default, can restore one conversation's content into another's answer with no attacker involved ([llama.cpp issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)). The chart puts the flags after a model's own arguments, so they win, and refuses a model whose arguments set them, quoted or not. The flags stay until a Lemonade release ships the fix.
 
-### The back end, and GPU local memory cleared (back end on main; clearing planned)
+### The back end, and GPU local memory cleared (on main)
 
 The chart's `backend: auto` lets Lemonade choose the GPU back end, and on a Strix Halo it chose Vulkan.
 
-A GPU program has a small on-chip scratch memory per workgroup, the local data share (LDS). Under Mesa's defaults on a Strix Halo's iGPU, one process can read what another left there, the LeftoverLocals pattern (CVE-2023-4969). Mesa's RADV setting `radv_clear_lds=true` clears it at the end of each shader, but only in the process that sets it, so the chart sets it on every Vulkan engine.
+A GPU program has a small on-chip scratch memory per workgroup, the local data share (LDS). Under Mesa's defaults on a Strix Halo's iGPU, one process can read what another left there, the LeftoverLocals pattern (CVE-2023-4969). Mesa's RADV setting `radv_clear_lds=true` clears it at the end of each shader, but only in the process that sets it, so the chart sets it in Lemonade's pod, for every Vulkan engine.
 
 On a Strix Halo with Mesa 25.2.8, a listening process recovered a writer's canary in 225 of 446 iterations, and in 0 of 430 with the setting in the writer. The setting showed no decode cost: paired within each block, decode with it ran at 0.9945–1.0045 of decode without it in three of four conditions, and 1.0233 in the fourth (llama-server b12233; Qwen3-4B and Qwen3-30B-A3B, idle and under load; 3–4 runs per setting, one session).
 
 ROCm engines are allowed, with two costs that [security.md](security.md) states: `radv_clear_lds` is a Vulkan setting, so the LDS leak stays open between ROCm engines, and ROCm's `/dev/kfd` adds to what an escaped engine can reach. [Lemonade issue 3228](https://github.com/lemonade-sdk/lemonade/issues/3228), open, is a further leak between conversations on ROCm. ROCm's udmabuf path, which charges GTT to the pod's own memory, isn't used: on a Strix Halo it prefilled 5.5% and decoded 3.9% slower than ROCm's default path, and on kernel 7.0 it panicked the host once large folios reached it. The kernel fix is in Linux 7.2.
 
-### Every recipe Lemonade serves on Linux (planned)
+### Every recipe Lemonade serves on Linux (on main; checks planned)
 
-Lemonade serves models through recipes, such as `llamacpp`, `vllm`, and `flm` (FastFlowLM, on the NPU). lemon8s's models schema accepts every recipe Lemonade serves on Linux from inside a pod. From Lemonade's source, read on 2026-12-01:
+Lemonade serves models through recipes, such as `llamacpp`, `vllm`, and `flm` (FastFlowLM, on the NPU). lemon8s's models schema accepts every recipe Lemonade serves chat with on Linux from inside a pod: `llamacpp`, `llamacpp-hrx`, `vllm`, and `flm`. From Lemonade's source, read on 2026-12-01:
 
 - **Checked before the first release:** `llamacpp`, in CI on the CPU and on a Strix Halo with Vulkan and ROCm; and `vllm` on ROCm, on a Strix Halo.
-- **Accepted, and listed as untested until each passes the checks below, after the release:** the other recipes that run in a pod, such as `flm`, which also needs the NPU device in the pod.
+- **Accepted, and listed as untested until each passes the checks below, after the release:** `llamacpp-hrx`, and `flm`, which also needs the NPU device in the pod.
 - **Excluded:** Lemonade's container back ends (nathanw, halobox, DS4, Gufo, Halogen, and ROCm FPX), which it starts through the `docker` or `podman` CLI that a restricted pod can't run; and Ryzen AI LLM, which runs on Windows only, where pods get no NPU.
 
 A recipe passes once:
@@ -145,13 +145,13 @@ A recipe passes once:
 3. its files are pinned and checked, as for llama.cpp models, or the gap is stated;
 4. for llama.cpp, the cache flags above hold.
 
-Separation between labels rests on a process per registered name, which is measured for llama.cpp only. `/v1/messages` works for the recipes that implement chat completions, such as `llamacpp`, `vllm`, and `flm`, not for onnxruntime (a classifier), trellis, or llamacpp-hrx.
+Separation between labels rests on a process per registered name, which is measured for llama.cpp only. `/v1/messages` works for every recipe that serves chat completions: `llamacpp`, `llamacpp-hrx` (whose server is llama.cpp's), `vllm`, and `flm`.
 
 Models on the `vllm` and `flm` recipes can't be pinned file by file yet, so the operator approves a model name, not fixed files, a risk [security.md](security.md) states.
 
 ### A fixed context per engine (on main)
 
-llama-server divides its context among N slots, one for each request it works on at once. Each engine gets `--parallel N` and a fixed `ctx_size` of N times the context one request needs. N is 4 by default (`engineParallel`), matching the gateway's 4 running requests per engine.
+llama-server divides its context among N slots, one for each request it works on at once. Each engine gets `--parallel N` and a fixed `ctx_size` of N times the context one request needs, and the chart refuses a model whose own arguments set `--parallel`. N is 4 by default (`engineParallel`), matching the gateway's 4 running requests per engine.
 
 Left to itself, Lemonade sizes the context to the free GPU memory: on a Strix Halo, Qwen3-4B Q4_K_M got 262,144 tokens and 40,155 MiB of GTT, and a second engine got the 22,197 MiB that remained (136,154 tokens).
 
@@ -217,23 +217,23 @@ The gateway's Service defaults to `LoadBalancer`, and the docs give a table of l
 
 ### A key per person (on main)
 
-A key is `l8s-` followed by 32 random bytes in hex. An operator runs `lemon8s session create` under their own Kubernetes credentials; it checks the label against the person's clearance, creates the Session, and prints the key once. lemon8s keeps only the key's SHA-256, as the Session's name. Clients send the key as `Authorization: Bearer`, and will also be able to send it as `x-api-key`, on every route (planned). Lifetimes are capped install-wide, at 30 days by default. An admission policy lets only the `lemon8s:operators` group create Sessions, so the API server's audit log names who issued each key.
+A key is `l8s-` followed by 32 random bytes in hex. An operator runs `lemon8s session create` under their own Kubernetes credentials; it checks the label against the person's clearance, creates the Session, and prints the key once. lemon8s keeps only the key's SHA-256, as the Session's name. Clients send the key as `Authorization: Bearer` or `x-api-key`, on every route. Lifetimes are capped install-wide, at 30 days by default. An admission policy lets only the `lemon8s:operators` group create Sessions, so the API server's audit log names who issued each key.
 
 ### Routing by the key's exact label (on main)
 
-For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them, through the engine's Service name, and rewrites `model` to that engine's per-label name in Lemonade. Nothing a client sends changes the label. On one host, every ready endpoint of that Service is the host's own Lemonade; with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could take one request, so connecting to the [verified endpoint's address](../ROADMAP.md#connect-to-the-verified-engine-endpoint) comes with several hosts.
+For each request, control lists the ready engines whose label equals the key's label exactly and that serve the model asked for. The gateway sends the request to one of them, through the engine's Service name, and rewrites `model` to that engine's per-label name in Lemonade. Nothing a client sends changes the label. An engine counts as ready only when every ready endpoint of its Service, in any of its EndpointSlices, is on the engine's node; with several hosts, a pod that becomes ready on another node in the moment before control's watch sees it could still take one request, so connecting to the [verified endpoint's address](../ROADMAP.md#connect-to-the-verified-engine-endpoint) comes with several hosts.
 
-### The routes (three on main, `/v1/messages` planned)
+### The routes (on main)
 
-The gateway serves chat completions, the model list, and the Responses API, and nothing else of Lemonade's API. `/v1/messages` comes next, because Claude Code speaks only Anthropic's Messages API. It's a pass-through, like chat completions: the gateway refuses the same fields as on every route ([below](#field-rules-per-route-on-main-changes-planned)), sets the model, and adds the label header. Everything else, including `thinking`, `cache_control`, `metadata`, blocks it doesn't know, such as documents, and images, goes to Lemonade, whose converter uses only what it names. The converter maps Messages to chat completions and back, with tools, images, and streamed tool-call deltas; it drops `thinking`, `metadata`, and `context_management` with a warning, and ignores `cache_control`. Lemonade drops images inside tool results, with a warning, so a Claude Code session survives reading an image file; it hands images in a person's own message to the engine, which reads them if the model has vision. So a pasted image reaches the engine's image decoding, a risk [security.md](security.md) states. A text-only model refuses it: a base64 image in a person's message to Qwen3-0.6B, through Lemonade 2026.48.3, got Lemonade's HTTP 500, "image input is not supported", with a hint to provide the model's `mmproj` file. A vision model declared with its `mmproj` file reads the image. Neither Lemonade nor the gateway serves `/v1/messages/count_tokens`, and Claude Code ran without it in the trial.
+The gateway serves chat completions, the model list, the Responses API, and Anthropic's Messages API, and nothing else of Lemonade's API. It serves `/v1/messages` because Claude Code speaks only Anthropic's Messages API. It's a pass-through, like chat completions: the gateway refuses the same fields as on every route ([below](#field-rules-per-route-on-main)), sets the model, and adds the label header. Everything else, including `thinking`, `cache_control`, `metadata`, blocks it doesn't know, such as documents, and images, goes to Lemonade, whose converter uses only what it names. The converter maps Messages to chat completions and back, with tools, images, and streamed tool-call deltas; it drops `thinking`, `metadata`, and `context_management` with a warning, and ignores `cache_control`. Lemonade drops images inside tool results, with a warning, so a Claude Code session survives reading an image file; it hands images in a person's own message to the engine, which reads them if the model has vision. So a pasted image reaches the engine's image decoding, a risk [security.md](security.md) states. A text-only model refuses it: a base64 image in a person's message to Qwen3-0.6B, through Lemonade 2026.48.3, got Lemonade's HTTP 500, "image input is not supported", with a hint to provide the model's `mmproj` file. A vision model declared with its `mmproj` file reads the image. Neither Lemonade nor the gateway serves `/v1/messages/count_tokens`, and Claude Code ran without it in the trial.
+
+On `/v1/messages`, refusals come in Anthropic's error shape. Lemonade sends nothing while the engine reads the prompt, so the gateway sends Anthropic's `ping` event each second Lemonade is silent, and ends the stream as cut off only after at least 10 minutes of silence. Claude Code can send its reminders as `system` messages in mid-conversation, which Lemonade's converter would drop with a warning; the gateway refuses such a message in the words Claude Code's own fallback recognizes, so Claude Code retries with the reminders in user turns.
 
 llama.cpp has a Messages route of its own, but Lemonade's converter works for every recipe that implements chat completions, through one route.
 
-### Field rules per route (on main; changes planned)
+### Field rules per route (on main)
 
-On every route, the gateway refuses the top-level fields that belong to the operator (`ctx_size`, `n_ctx`, `lora`, and any field ending in `_args`), and `id_slot`, which picks an engine's slot, and passes every other field to Lemonade. Lemonade hands request fields on to the engine, so these would let a client steer it: `ctx_size`, for one, reloads a model. On the Responses API, the gateway also refuses references to stored responses and items, and forces `store` off.
-
-Planned: with the prompt cache shared within a label, the gateway also refuses a client's `cache_prompt` and `n_cache_reuse`, where on main it overwrites `cache_prompt` with `false`. `/v1/messages` follows the same rules.
+On every route, `/v1/messages` included, the gateway refuses the top-level fields that belong to the operator (`ctx_size`, `n_ctx`, `lora`, and any field ending in `_args`) and the cache and slot controls (`cache_prompt`, `n_cache_reuse`, and `id_slot`, which picks an engine's slot), and passes every other field to Lemonade. Lemonade hands request fields on to the engine, so these would let a client steer it: `ctx_size`, for one, reloads a model. On the Responses API, the gateway also refuses references to stored responses and items, and forces `store` off.
 
 ### The label on answers to a valid key (on main)
 
@@ -257,7 +257,7 @@ The gateway writes one content-free JSON line per decision to stdout, with OpenT
 
 ## Hosted agents
 
-An agent is a program that calls a model in a loop and acts with tools: it edits files, runs commands, and calls the model again with the results. lemon8s hosts the agent and its sandbox through Coder, an existing Helm chart. Each person gets a workspace: a pod built from a Terraform template, reached from a browser. A workspace runs whatever agent its image carries. Claude Code is the documented example, tested by hand, and agents that speak chat completions, such as Goose and OpenHands' CLI, don't need `/v1/messages`. The the *Host agents with Coder* playbook (planned) playbook installs it, from the values, template, and policies in `deploy/coder/`.
+An agent is a program that calls a model in a loop and acts with tools: it edits files, runs commands, and calls the model again with the results. lemon8s hosts the agent and its sandbox through Coder, an existing Helm chart. Each person gets a workspace: a pod built from a Terraform template, reached from a browser. A workspace runs whatever agent its image carries. Claude Code is the documented example, tested by hand, and agents that speak chat completions, such as Goose and OpenHands' CLI, don't need `/v1/messages`. The *Host agents with Coder* playbook (planned) installs it, from the values, template, and policies in `deploy/coder/`.
 
 ```mermaid
 flowchart LR

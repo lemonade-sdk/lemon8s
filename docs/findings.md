@@ -211,7 +211,7 @@ Then [What we haven't measured](#what-we-havent-measured).
 
 ## 3. What does keeping labels apart cost?
 
-In the first release, each label gets its own engines, and the prompt cache is shared only within a label (planned; on main, the gateway turns the cache off on every request). The first two findings show why labels need separate engines, and what the alternative, turning the cache off, would cost within a label.
+On main, each label gets its own engines, and the prompt cache is shared only within a label. The first two findings show why labels need separate engines, and what the alternative, turning the cache off, would cost within a label.
 
 ### A shared engine tells one person whether another person sent a given prompt
 
@@ -302,7 +302,7 @@ In the first release, each label gets its own engines, and the prompt cache is s
   - Which Strix Halo, and the exact Lemonade and llama.cpp versions, weren't recorded.
   - One model.
   - The engine's log lines that would confirm the KV-cache explanation weren't kept.
-  - In the first release, llama.cpp engines run with `--cache-ram 0` for another reason, described in [design.md](design.md). With that setting, more conversations than slots means re-reading prompts.
+  - On main, llama.cpp engines run with `--cache-ram 0` for another reason, described in [design.md](design.md#llamacpps-host-memory-cache-off-on-main). With that setting, more conversations than slots means re-reading prompts.
 - **Grade:** one session.
 
 ### Under a saturating agent workload, turning the cache off cut agent throughput by 24%
@@ -452,7 +452,7 @@ In the first release, each label gets its own engines, and the prompt cache is s
   - The workspace requested 250m of CPU and 512 MiB, with limits of 2 CPUs and 2 GiB.
   - NetworkPolicy let the workspace reach only cluster DNS, Coder, and Lemonade.
   - Lemonade 2026.48.3 ran llama-server b12233 on the CPU, with Qwen3-0.6B Q4_0 at a `ctx_size` of 32,768.
-  - Claude Code called Lemonade directly, since lemon8s's gateway doesn't serve Anthropic's Messages API yet.
+  - Claude Code called Lemonade directly, since lemon8s's gateway didn't serve Anthropic's Messages API yet.
   - Each check ran once.
 - **Limits:**
   - The workspace's own memory, CPU use, and start time weren't measured.

@@ -7,7 +7,7 @@ Status: on the [roadmap](../../ROADMAP.md#live-cuts-and-honest-stream-endings), 
 In the first release, revocation reaches new requests at once, and streams only at their end ([design.md](../design.md#revocation-on-main)):
 
 - **A revoked key's current answer runs to its end.** Closing a key, its expiry, deleting its person, or narrowing their clearance refuses the key's next request, but an answer already streaming continues. Its bound is its `max_tokens` over the decode rate: minutes, for Claude Code's 32,000 output tokens ([derived in design.md](../design.md#bounds-before-and-after-the-key-on-main)).
-- **A stream's ending says little.** The gateway decides whether a stream ended whole from the HTTP body alone: its end, an error, or 60 seconds of silence. It doesn't check for each format's last event, so a stream the engine ends early, but cleanly, passes as whole.
+- **A stream's ending reaches only the audit log.** The gateway logs a stream as completed only if its last complete event is `data: [DONE]` or the Messages API's `message_stop`, and otherwise as failed, but it adds nothing to the stream itself, so a client whose stream the engine ends early, but cleanly, sees no error.
 
 Control already does the hard part. Whenever a Session, a User, a clearance, a ModelDeployment, a Model, or a Node changes, it re-checks every open request and returns the ones that no longer pass, each with its reason. The gateway uses that today to withhold answers that aren't streamed. This proposal delivers the same cuts to streams.
 
@@ -33,7 +33,7 @@ A cut before the headers go out is a 403 `access_revoked`, never a 200. A cut an
 
 A stream counts as whole only on its format's last event: on chat completions, `[DONE]` after a chunk with `finish_reason` set; on the Responses API, `response.completed`, or `response.incomplete`, which ends a response that stopped early, such as at `max_output_tokens`, and which the gateway passes on with its status and its `incomplete_details.reason`; on the Messages API, `message_stop`. A stream that ends any other way ends with an error event, `engine_stream_truncated`.
 
-Lemonade sends an SSE comment, `: ping`, every second while an engine's response is open, so silence means Lemonade or its host is gone. The idle timeout for streams drops from 60 seconds to 10, and answers that aren't streamed keep 600 seconds.
+On chat completions and the Responses API, Lemonade sends an SSE comment, `: ping`, every second while an engine's response is open, so silence means Lemonade or its host is gone, and their idle timeout for streams drops from 60 seconds to 10. On the Messages API, Lemonade sends nothing while the engine reads the prompt, so its streams keep their 10 minutes. Answers that aren't streamed keep 600 seconds.
 
 The gateway rewrites each event's `model` by parsing the event's JSON, never by replacing bytes. SSE framing comes from the `sse-stream` crate if it passes Lemonade's events through unchanged, `: ping` comments included, and otherwise from 60 lines of the gateway's own.
 
