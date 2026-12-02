@@ -45,7 +45,7 @@ gh attestation verify lemon3s-linux-amd64 --repo lemonade-sdk/lemonetes \
   --signer-workflow lemonade-sdk/lemonetes/.github/workflows/release.yml --source-ref "refs/tags/v$version"
 ```
 
-`SHA256SUMS` lists every file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`. The gateway's image is attested too: verify `oci://ghcr.io/lemonade-sdk/lemon3s-gateway:$version` the same way. Each architecture's image, under its own digest, has its provenance attested too, and an attested SPDX SBOM, which lists the Rust crates in the gateway.
+`SHA256SUMS` lists every file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`. The gateway's image is attested too: verify `oci://ghcr.io/lemonade-sdk/lemon3s-gateway:$version` the same way. Each architecture's image, under its own digest, has its provenance attested too, and an attested SPDX SBOM, which lists the Rust crates in the gateway; [THIRD-PARTY.md](../THIRD-PARTY.md) lists the rest of the image.
 
 Verifying protects users from a file that didn't come from an admin's release: only the Release workflow, run for a `v*` tag, makes these attestations. That rests on this repository's settings: only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 

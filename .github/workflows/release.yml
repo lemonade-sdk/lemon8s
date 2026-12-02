@@ -317,7 +317,7 @@ jobs:
 
           With \`gateway.enabled\`, the chart runs the gateway's image by its digest, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64. The \`lemon3s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, with every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart.
 
-          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI.
+          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonetes/blob/v$VERSION/THIRD-PARTY.md) sums them up.
           EOF
           cat "$RUNNER_TEMP/notes/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
