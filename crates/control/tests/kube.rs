@@ -235,12 +235,12 @@ impl Cluster {
         named
     }
 
-    /// An engine on the test node: Service `name`, labeled as control's watch expects, in front
-    /// of a pause pod whose readiness gate starts `ready` or not.
+    /// An engine on the test node: Service `name` in front of a pause pod whose readiness gate
+    /// starts `ready` or not.
     async fn engine(&self, name: &str, ready: bool) {
         self.create(
             &serde_json::from_value::<Service>(json!({
-                "metadata": {"name": name, "labels": {"app.kubernetes.io/name": "engine"}},
+                "metadata": {"name": name},
                 "spec": {
                     "selector": {"lemon8s.io/test-engine": name},
                     "ports": [{"port": 8080}],
@@ -978,6 +978,44 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
             [
                 ("Accepted", "True", "Applied"),
                 ("Ready", "False", "EndpointNotReady"),
+            ],
+        )
+        .await;
+
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (LEMON8S_KUBECONFIG)"]
+async fn an_engine_whose_service_has_a_slice_on_another_node_from_any_writer_is_not_ready() {
+    let cluster = Cluster::connect().await;
+    let (_control, _running) = cluster.control(cluster.config.clone()).await;
+    cluster.configure(true).await;
+    cluster.until_conditions(DEPLOYMENT, READY).await;
+    // kube-proxy routes over it as over the controller's own; its endpoint's readiness is unset.
+    cluster
+        .create(
+            &serde_json::from_value::<EndpointSlice>(json!({
+                "metadata": {
+                    "name": format!("{DEPLOYMENT}-elsewhere"),
+                    "labels": {
+                        "kubernetes.io/service-name": DEPLOYMENT,
+                        "endpointslice.kubernetes.io/managed-by": "someone-else",
+                    },
+                },
+                "addressType": "IPv4",
+                "endpoints": [{"addresses": ["10.0.0.9"], "nodeName": "elsewhere"}],
+                "ports": [{"port": 8080}],
+            }))
+            .unwrap(),
+        )
+        .await;
+    cluster
+        .until_conditions(
+            DEPLOYMENT,
+            [
+                ("Accepted", "True", "Applied"),
+                ("Ready", "False", "EndpointOnOtherNode"),
             ],
         )
         .await;

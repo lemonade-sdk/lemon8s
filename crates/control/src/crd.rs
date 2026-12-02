@@ -93,11 +93,10 @@ pub struct ModelDeploymentSpec {
     /// never goes to a `[finance, legal]` engine. Empty: public sessions only.
     #[schemars(with = "Tags")]
     pub trusted_for: Vec<String>,
-    /// The Service in front of the engine pod, in this namespace and labeled
-    /// `app.kubernetes.io/name=engine`: the engine is ready when the `EndpointSlices` the
-    /// `EndpointSlice` controller keeps for it list ready endpoints on `node` and on no other
-    /// Node, since the gateway reaches the engine through the Service. Without one, control has
-    /// no readiness signal and never places work on the engine.
+    /// The Service in front of the engine pod, in this namespace: the engine is ready when its
+    /// `EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,
+    /// since the gateway reaches the engine through the Service. Without one, control has no
+    /// readiness signal and never places work on the engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_service: Option<ServiceRef>,
 }
