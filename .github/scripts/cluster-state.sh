@@ -15,6 +15,8 @@ cat "$RUNNER_TEMP/port-forward-gateway.log"
 kubectl -n coder logs deploy/coder --tail=200
 kubectl -n agents describe pods
 cat .demo/port-forward.log
+kubectl -n monitoring describe pods
+cat "$RUNNER_TEMP/port-forward-perses.log"
 case "$flavor" in
   k3s) sudo journalctl -u k3s --no-pager | tail -n 200 ;;
   kind) kind export logs "$RUNNER_TEMP/kind-logs" --name l8s && tail -n 200 "$RUNNER_TEMP"/kind-logs/*/kubelet.log ;;
