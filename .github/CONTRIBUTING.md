@@ -48,7 +48,7 @@ python3 -m venv .venv
 .venv/bin/pytest tests --backend vulkan
 ```
 
-The Rust crates in [`crates`](../crates) build with the toolchain that [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. With its `shuttle` feature, control's requests also run under thousands of thread schedules from [shuttle](https://github.com/awslabs/shuttle); when one fails, shuttle prints it for `shuttle::replay` to run again. To check them with nothing installed and nothing written to your home directory, run them in Rust's image, with its caches in `/tmp/l8s-cargo`, and run control's API-server tests against a throwaway [kind](https://kind.sigs.k8s.io) cluster on the Kubernetes CI uses. Those tests apply the custom resource definitions, the RBAC in [rbac.json](../crates/control/tests/rbac.json), and the admission policy in [admission.json](../crates/control/tests/admission.json) themselves:
+The Rust crates in [`crates`](../crates) build with the toolchain that [rust-toolchain.toml](../crates/rust-toolchain.toml) pins. With its `shuttle` feature, control's requests also run under thousands of thread schedules from [shuttle](https://github.com/awslabs/shuttle); when one fails, shuttle prints it for `shuttle::replay` to run again. To check them with nothing installed and nothing written to your home directory, run them in Rust's image, with its caches in `/tmp/l8s-cargo`, and run control's API-server tests against a throwaway [kind](https://kind.sigs.k8s.io) cluster on the Kubernetes CI uses, which [cluster.sh](scripts/cluster.sh) starts as CI does. Outside CI, cluster.sh keeps its files in a new temporary directory and prints the `KUBECONFIG` and `PATH` to use; it starts kind, k0s, minikube, and k3d, and refuses K3s, RKE2, and kubeadm, which change the host. Those tests apply the custom resource definitions, the RBAC in [rbac.json](../crates/control/tests/rbac.json), and the admission policy in [admission.json](../crates/control/tests/admission.json) themselves:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
@@ -59,10 +59,9 @@ rust() {
 }
 rust sh -c 'cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'
 rust sh -c 'cargo clippy -p control --all-targets --features shuttle --locked -- -D warnings && cargo test -p control --features shuttle --lib --locked'
-kind create cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig \
-  --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+KUBECONFIG=/tmp/l8s-cargo/kubeconfig bash .github/scripts/cluster.sh kind | tee /tmp/l8s-cargo/cluster.env
 rust cargo test --locked --test kube -- --ignored
-kind delete cluster --name l8s-test --kubeconfig /tmp/l8s-cargo/kubeconfig
+(. /tmp/l8s-cargo/cluster.env && kind delete cluster --name l8s)
 ```
 
 The chart's [custom resource definitions](../deploy/chart/lemonnetes/crds) are control's, written by the CLI. After changing control's types, write them again with `rust cargo run -q --locked -p cli -- crds > deploy/chart/lemonnetes/crds/l8s.yaml`. The gateway's image and the CLI build from the [Dockerfile](../crates/Dockerfile): `docker build -t l8s-gateway crates`, and `docker build --target cli --output type=local,dest=/tmp/l8s-bin crates` for the CLI alone. To test through the gateway, load the image into your cluster, install with `-f tests/e2e/gateway.yaml --set gateway.enabled=true --set gateway.image=l8s-gateway --set node=<node>`, issue keys as the [end-to-end action](actions/e2e-cpu/action.yml) does, and pass `--gateway https://localhost:13308` to pytest with the keys and `GATEWAY_CA` set.
