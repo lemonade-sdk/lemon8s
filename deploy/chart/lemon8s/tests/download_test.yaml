@@ -111,13 +111,13 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *for build in llamacpp: vllm:; do\n'
 
-  - it: deletes, before its imports, each model it recorded at its last success that values no longer declare
+  - it: deletes, before its imports, each model and engine it recorded at its last success that values no longer declare
     template: download.yaml
     documentIndex: 2
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\ndeclared=\$\(sed -n ''s/\.\*"model_name": "\\\(\.\*\\\)"\.\*/\\1/p'' /etc/lemonade/model-\*\.json\)\n\[ ! -e /var/lib/lemonade/lemon8s/models \] \|\| while read -r id; do\n *printf ''%s\\n'' "\$declared" \| grep -qxF "\$id" \|\| lemonade delete "\$id" \|\|\n.*\ndone < /var/lib/lemonade/lemon8s/models\n'
+          pattern: '\ndeclared=\$\(cat /etc/lemonade/model-\*\.json /etc/lemonade/engine-\*\.json 2>/dev/null \| sed -n ''s/\.\*"model_name": "\\\(\.\*\\\)"\.\*/\\1/p''\)\n\[ ! -e /var/lib/lemonade/lemon8s/models \] \|\| while read -r id; do\n *printf ''%s\\n'' "\$declared" \| grep -qxF "\$id" \|\| lemonade delete "\$id" \|\|\n.*\ndone < /var/lib/lemonade/lemon8s/models\n'
 
   - it: deletes each pinned file that differs from its pin before its imports, which download it again
     template: download.yaml
@@ -518,10 +518,13 @@ tests:
               [ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete $c->{offline}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
               exec lemond --host 0.0.0.0
 
-  - it: drops an offline saved in Lemonade's config.json before the download Job's Lemonade starts, so it can download
+  - it: sets the settings Lemonade's pod saved aside while the download Job's Lemonade runs, and puts them back at its end
     template: download.yaml
     documentIndex: 2
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'rm -f /var/lib/lemonade/lemon8s-download\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete \$c->\{offline\};[^\n]*\nlemond --host 127\.0\.0\.1 '
+          pattern: 'rm -f /var/lib/lemonade/lemon8s-download\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| mv "\$config" "\$config\.serving"\ntrap ''\[ ! -e "\$config\.serving" \] \|\| mv "\$config\.serving" "\$config"'' EXIT\ntrap ''exit 1'' TERM INT\nlemond --host 127\.0\.0\.1 '
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'delete \$c->\{offline\}'

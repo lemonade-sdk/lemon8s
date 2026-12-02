@@ -89,7 +89,7 @@ flowchart LR
 | 6 | A workspace and everything else | Restricted Pod Security; `hostUsers: false` where the distribution supports it; default-deny, with egress only to the gateway, Coder's control plane, and cluster DNS | Planned |
 | 7 | Coder's control plane and the workspaces | A ServiceAccount limited to the workspace namespace, which admits only restricted pods; Coder's own accounts or OIDC | Planned |
 | 8 | Operators and the API server | RBAC; an admission policy that lets only `lemon8s:operators` create Sessions, within the person's clearance; the API server's audit log | On main |
-| 9 | The internet and Lemonade | Only the download Job has egress; each file checked against its pin; Lemonade offline, with all egress denied | On main |
+| 9 | The internet and Lemonade | Only the download Job has egress, and it ignores the settings Lemonade's pod saved; each file checked against its pin; Lemonade offline, with all egress denied, and its engine builds and models read-only to it | On main |
 | 10 | Answers and the client | The label header; nothing else | On main |
 
 Two boundaries have nothing holding them: the host's root and the pods on it, and an agent's runs and the workspace files they leave for the next run.

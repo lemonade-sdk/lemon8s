@@ -98,7 +98,11 @@ spec:
             - |
               set -eu
               rm -f /var/lib/lemonade/lemon8s-download
-              {{- include "lemon8s.offline" . | nindent 14 }}
+              {{- /* Settings saved through Lemonade's pod, which can write them, stay out of this Job, which reaches the internet. */}}
+              config=$HOME/.config/lemonade/config.json
+              [ ! -e "$config" ] || mv "$config" "$config.serving"
+              trap '[ ! -e "$config.serving" ] || mv "$config.serving" "$config"' EXIT
+              trap 'exit 1' TERM INT
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "lemon8s: Lemonade didn't start"; exit 1; }
@@ -113,8 +117,8 @@ spec:
                   exit 1
                 }
               done
-              {{- /* Only this Job can delete from the volume, so it deletes the models it recorded at its last success that values no longer declare. */}}
-              declared=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' /etc/lemonade/model-*.json)
+              {{- /* Only this Job can delete from the volume, so it deletes the models and engines it recorded at its last success that values no longer declare. */}}
+              declared=$(cat /etc/lemonade/model-*.json /etc/lemonade/engine-*.json 2>/dev/null | sed -n 's/.*"model_name": "\(.*\)".*/\1/p')
               [ ! -e /var/lib/lemonade/lemon8s/models ] || while read -r id; do
                 printf '%s\n' "$declared" | grep -qxF "$id" || lemonade delete "$id" ||
                   echo "lemon8s: $id stays on the volume, for the reason Lemonade gives above"
