@@ -14,9 +14,10 @@ request=$(jq -n --arg model "$ANTHROPIC_MODEL" '{
   }],
   messages: [{role: "user", content: "Reply with exactly one word: pong"}]
 }')
-stream=$(curl -sS -N --fail-with-body --max-time 300 --cacert "$NODE_EXTRA_CA_CERTS" \
-  -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" -H "anthropic-version: 2023-06-01" -H "Content-Type: application/json" \
-  -d "$request" "$ANTHROPIC_BASE_URL/v1/messages")
+# The key reaches curl on stdin, not in its arguments, which any process in the workspace can list.
+stream=$(printf 'Authorization: Bearer %s\n' "$ANTHROPIC_AUTH_TOKEN" |
+  curl -sS -N --fail-with-body --max-time 300 --cacert "$NODE_EXTRA_CA_CERTS" -H @- \
+  -H "anthropic-version: 2023-06-01" -H "Content-Type: application/json" -d "$request" "$ANTHROPIC_BASE_URL/v1/messages")
 summary=$(printf '%s\n' "$stream" | sed -n 's/^data: //p' | jq -s -c '{
   text: map(select(.type == "content_block_delta" and .delta.type == "text_delta") | .delta.text) | join(""),
   stop_reason: map(select(.type == "message_delta") | .delta.stop_reason) | last,
