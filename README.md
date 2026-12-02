@@ -88,3 +88,9 @@ Questions and ideas are welcome in an issue or on [Lemonade's Discord](https://d
 ## License
 
 lemon8s is an open-source project, licensed under the [Apache License 2.0](LICENSE).
+
+<p align="center">
+  <img alt="Capt. Lemon, the Lemonetes captain, waving and steering a ship's wheel" title="Capt. Lemon" src="docs/assets/brand/mascot.svg" width="120">
+  <br>
+  <sub>Made with ❤️ for the open source community.</sub>
+</p>
