@@ -13,7 +13,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{Namespace, Node};
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
-use kube::runtime::wait::{await_condition, conditions};
+use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
 
 use crate::config::{File, Settings};
@@ -357,7 +357,9 @@ impl Kube {
                 deployment,
             } => {
                 let api: Api<Deployment> = Api::namespaced(client, namespace);
-                let done = await_condition(api, deployment, conditions::is_deployment_completed());
+                let done = await_condition(api, deployment, |d: Option<&Deployment>| {
+                    d.is_some_and(is_rolled_out)
+                });
                 match tokio::time::timeout(ROLLOUT_TIMEOUT, done).await {
                     Ok(Ok(_)) => Ok(()),
                     Ok(Err(e)) => Err(format!("watching Deployment {deployment}: {e}")),
@@ -369,6 +371,19 @@ impl Kube {
             }
         }
     }
+}
+
+/// Whether every replica `deployment` asks for runs its newest template and is ready, as
+/// `kubectl rollout status` waits for; a Deployment scaled up after it last progressed counts
+/// only once the new replicas are ready.
+pub fn is_rolled_out(deployment: &Deployment) -> bool {
+    let want = deployment.spec.replicas.unwrap_or(1);
+    deployment.status.as_ref().is_some_and(|s| {
+        s.observed_generation >= deployment.metadata.generation
+            && s.updated_replicas.unwrap_or(0) >= want
+            && s.available_replicas.unwrap_or(0) >= want
+            && s.replicas.unwrap_or(0) <= want
+    })
 }
 
 pub fn is_ready(node: &Node) -> bool {
@@ -457,6 +472,32 @@ mod tests {
         assert_eq!(fs::read_to_string(&out).unwrap(), "before");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rollout_waits_for_replicas_scaled_up_after_it_last_progressed() {
+        let deployment = |status: serde_json::Value| -> Deployment {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": "lemonade", "generation": 3},
+                "spec": {"replicas": 1, "selector": {}, "template": {}},
+                "status": status
+            }))
+            .unwrap()
+        };
+        let scaled_up = deployment(serde_json::json!({
+            "observedGeneration": 3, "replicas": 1, "updatedReplicas": 1, "unavailableReplicas": 1,
+            "conditions": [{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable"}]
+        }));
+        assert!(!is_rolled_out(&scaled_up));
+        let ready = deployment(serde_json::json!({
+            "observedGeneration": 3, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1,
+            "availableReplicas": 1
+        }));
+        assert!(is_rolled_out(&ready));
+        let old = deployment(serde_json::json!({
+            "observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1
+        }));
+        assert!(!is_rolled_out(&old));
     }
 
     #[test]
