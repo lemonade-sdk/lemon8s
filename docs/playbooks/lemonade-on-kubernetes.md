@@ -103,6 +103,32 @@ helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-val
 - **Removing a model** from `models` deletes its files at that upgrade: the download Job deletes each model and engine it registered that values no longer declare, and Lemonade's pod reads the volume without writing it, apart from its own settings and model definitions. Lemonade keeps a file that another model it knows still uses. With no models left, no Job runs, and the files stay until an upgrade declares a model again.
 - **Updates:** declared models never update themselves, and Lemonade refuses `lemonade pull`, `lemonade update-models`, and update checks. To move a model to newer files, declare them under a new name, with their pins.
 
+## What Lemonade features work, and how to set them
+
+Through the gateway, apps use a person's key. Without the gateway, apps reach Lemonade's Service with the `api-key`, as the README's step 3 does. With the gateway, only an operator should, with `kubectl -n lemonade port-forward svc/lemonade-lemonade 13305`, since that key skips the gateway's keys and labels.
+
+| Feature | Through the gateway | On Lemonade's Service |
+| --- | --- | --- |
+| Chat completions, `/v1/chat/completions` | Yes | Yes |
+| Responses, `/v1/responses` | Yes, without stored responses | Yes |
+| Anthropic's Messages, `/v1/messages` | Yes | Yes |
+| Model list, `/v1/models` | Yes: the models an engine serves for the key's tags | Yes |
+| Text completions, `/v1/completions` | No | Yes |
+| Embeddings and rerank, `/v1/embeddings` and `/v1/rerank` | No | Yes, with a `llamacpp` model labeled `embeddings` or `reranking` |
+| Ollama's API, `/api/chat` and others | No | Yes, from an app that sends the key |
+| MCP, `/mcp` | No: not served through the gateway | Yes |
+| Load and unload, `lemonade load` | No: Lemonade loads an engine at its first request | Yes; backend arguments need the `admin-api-key`, which `kubectl -n lemonade exec deploy/lemonade -- lemonade load` uses |
+| Pull and update, `lemonade pull` | No | No: Lemonade runs offline, so [declare models](#declare-models) instead |
+| Delete, `lemonade delete` | No | No: Lemonade's pod can't write the volume, so remove the model from `models` and upgrade |
+| Audio transcription, speech, realtime, images, and video | No | No: their recipes, such as `whispercpp`, `kokoro`, and `sd-cpp`, aren't among those the chart declares |
+
+To configure Lemonade:
+
+- **`backend`:** the llama.cpp build: `auto`, `vulkan`, `rocm`, `cuda`, or `cpu`.
+- **`settings`:** Lemonade's settings, by their names in its `config.json`, such as `ctx_size` or `llamacpp.vulkan_args`, as [Change a setting](#change-a-setting) shows.
+- **`recipeOptions`:** in a model's entry in `models`, Lemonade's options for that model, such as `ctx_size` or `llamacpp_args`.
+- **What the chart sets:** it refuses `settings.offline`, which is always on, and `settings.port`, for which there's `service.port`; Lemonade's pod drops a saved `model_catalogs`, `telemetry`, or `cloud_providers` each time it starts; every model's `auto_update` is off. An engine's `ctx_size` is its `ctxSize` times `engineParallel`, and the chart refuses a model whose `llamacpp_args` or `hrx_args` set llama-server's slots or host-memory prompt cache. With engines, `max_loaded_models` defaults to their count.
+
 ## Reach it from another computer
 
 Forward the port over SSH, then use the same URL, key, and model name there:
