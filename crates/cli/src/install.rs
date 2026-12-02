@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde_json::json;
+
 use crate::config::{File, OPERATORS, Settings};
 use crate::plan::{Kube, Plan, Run, Step};
 
@@ -227,18 +229,22 @@ fn chart_steps(
             .into_iter()
             .map(str::to_owned),
     );
-    let mut set = |value: String| chart_args.extend(["--set".to_owned(), value]);
+    let mut set = |key: &str, value: serde_json::Value| {
+        chart_args.extend(["--set-json".to_owned(), format!("{key}={value}")]);
+    };
     if !options.models.is_empty() {
-        set(format!("models={{{}}}", options.models.join(",")));
+        set("models", json!(options.models));
     }
     if let Some(image) = &options.gateway_image {
-        set(format!("gateway.image={image}"));
+        set("gateway.image", json!(image));
     }
     if let Some(gid) = render_gid {
-        set(format!("deviceGroups={{{gid}}}"));
+        set("devices", json!({"amd.com/gpu": 1}));
+        set("deviceGroups", json!([gid]));
+        set("backend", json!("auto"));
     } else {
-        set("devices=null".to_owned());
-        set("backend=cpu".to_owned());
+        set("devices", serde_json::Value::Null);
+        set("backend", json!("cpu"));
     }
     steps.push(Step::Helm(helm(
         installed,
