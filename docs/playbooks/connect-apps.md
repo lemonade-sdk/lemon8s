@@ -83,3 +83,23 @@ models:
 The file holds the key, so only you should read it. `caBundlePath` adds `l8s-ca.pem` to the public CAs for this model's requests only; Continue's other models and connections don't trust it. Without it, the chat fails with "Connection error.", since Continue can't verify the gateway's certificate.
 
 Chat, and edits and applies, which use chat, work through the gateway's `/v1/chat/completions`. Autocomplete and codebase indexing don't yet: they need `/v1/completions` and embeddings, which the gateway doesn't serve ([More routes](../../ROADMAP.md#more-routes)).
+
+## n8n
+
+[n8n](https://github.com/n8n-io/n8n) runs workflows whose AI nodes call an OpenAI-compatible API. Checked with n8n 2.49.9, in its container image, on Linux.
+
+1. Start n8n with `l8s-ca.pem` mounted read-only and named by `NODE_EXTRA_CA_CERTS`. Through the host's network, n8n reaches the gateway's port-forward at `localhost`, a name the certificate holds, and serves only this computer, at `http://localhost:5678`. The last two settings stop it from sending usage data to n8n and checking for updates:
+
+   ```bash
+   kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &
+   docker run -d --name n8n --network host -v n8n_data:/home/node/.n8n -v "$PWD/l8s-ca.pem:/l8s-ca.pem:ro" -e NODE_EXTRA_CA_CERTS=/l8s-ca.pem \
+     -e N8N_LISTEN_ADDRESS=127.0.0.1 -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+     docker.n8n.io/n8nio/n8n:2.49.9@sha256:ad0b4e4601b7bdc1bcf21aa19532001536e6db37410854a5bd8558351f08eeea
+   ```
+
+2. Open n8n, make its owner account, and add an **OpenAI** credential, with the key as its **API Key** and `https://localhost:13308/v1` as its **Base URL**.
+3. Make a workflow of a **When chat message received** trigger and a **Basic LLM Chain**, whose model is an **OpenAI Chat Model** with that credential and `Qwen3-0.6B` from its list. **Open chat** sends it a message.
+
+`NODE_EXTRA_CA_CERTS` adds `l8s-ca.pem` to Node's public CAs for every connection n8n makes, not only the gateway's. With the chart's own certificate, that trusts the gateway's certificate alone; with cert-manager, a CA that may vouch only for the gateway's names and addresses. Without it, the chat answers "Error in workflow", and the model node shows "unable to verify the first certificate".
+
+The OpenAI Chat Model calls the gateway's `/v1/responses`, or with its **Use Responses API** off, `/v1/chat/completions`; both work. Its list shows only the models the key's tags may use. A credential holds one person's key, so every workflow that uses it acts as that person, at the key's tags.
