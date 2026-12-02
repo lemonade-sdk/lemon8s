@@ -128,18 +128,23 @@ if ! kubectl -n agents get secret lemon8s-key-ana >/dev/null 2>&1; then
 fi
 
 echo "== Coder's first user, ana, and the template"
-# Not localhost, which can reach one server over IPv4 and another over IPv6, so curl and Coder's CLI agree.
-url=http://127.0.0.1:8080
-if ! curl -sf -o /dev/null "$url/healthz"; then
-  nohup kubectl -n coder port-forward svc/coder 8080:80 > .demo/port-forward.log 2>&1 &
-  curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
-    { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
+# kubectl picks a free port and holds it while it runs, so no other program answers there in Coder's place.
+# Not localhost, whose IPv6 address another program could hold on the same port.
+forwarding='s/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p'
+port=$(sed -n "$forwarding" .demo/port-forward.log 2>/dev/null || true)
+if ! kill -0 "$(cat .demo/port-forward.pid 2>/dev/null)" 2>/dev/null || ! curl -sf -o /dev/null "http://127.0.0.1:$port/healthz"; then
+  nohup kubectl -n coder port-forward --address 127.0.0.1 svc/coder :80 > .demo/port-forward.log 2>&1 &
+  echo $! > .demo/port-forward.pid
+  for _ in $(seq 60); do
+    port=$(sed -n "$forwarding" .demo/port-forward.log)
+    [ -n "$port" ] && break
+    sleep 1
+  done
 fi
-# Through the Kubernetes API, since any program on the host can hold the port.
+url=http://127.0.0.1:$port
+curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
+  { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
 coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
-deployment=$(kubectl get --raw "$coder_service/api/v2/buildinfo" | jq -b -r .deployment_id)
-curl -sf "$url/api/v2/buildinfo" | jq -b -e --arg id "$deployment" '.deployment_id == $id' >/dev/null ||
-  { echo "Another Coder answers at $url: end the program that holds the port, and run the script again" >&2; exit 1; }
 if [ "$distribution" = rancher-desktop ]; then
   coder=.demo/bin/coder.exe
   kubectl get --raw "$coder_service/bin/coder-windows-amd64.exe" > "$coder"
@@ -149,17 +154,16 @@ else
   chmod +x "$coder"
 fi
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
-if ! "$coder" whoami >/dev/null 2>&1; then
-  if curl -sf -o /dev/null "$url/api/v2/users/first"; then
-    token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
-      curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
-      { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }
-    # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
-    printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
-  else
-    CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username ana \
-      --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
-  fi
+# On every run: a port-forward started again has another port, and the CLI would send its session to the old one.
+if curl -sf -o /dev/null "$url/api/v2/users/first"; then
+  token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
+    curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
+    { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }
+  # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
+  printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
+else
+  CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username ana \
+    --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
@@ -196,7 +200,7 @@ echo "From the workspace, the gateway answers $gateway, the internet $internet, 
 
 cat <<EOF
 
-The demo runs. Coder's dashboard is at http://localhost:8080, through a port-forward in the background:
+The demo runs. Coder's dashboard is at $url, through a port-forward in the background:
 sign in as ana@example.com, with the password in .demo/coder-password, and open the workspace demo.
 From this terminal: CODER_CONFIG_DIR=.demo/coder-config CODER_USE_KEYRING=false $coder ssh -t demo -- claude
 EOF
