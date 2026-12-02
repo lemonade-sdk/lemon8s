@@ -70,7 +70,7 @@ jobs:
           pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/lemon3s-gateway:dry-run | sha256sum | cut -d' ' -f1)
           [ "$pushed" = "$(cat "$RUNNER_TEMP/image/digest")" ]
 
-      - name: An SBOM for each architecture, from the crates cargo-auditable recorded and the base image's packages
+      - name: An SBOM for each architecture, from the crates cargo-auditable recorded
         if: ${{ !matrix.again }}
         run: |
           for arch in amd64 arm64; do

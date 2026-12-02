@@ -10,26 +10,6 @@ ENV RUSTUP_TOOLCHAIN=1.100.0
 RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)\"; Acquire::Check-Valid-Until \"false\";" \
       > /etc/apt/apt.conf.d/snapshot
 
-FROM rust AS build
-RUN cargo install --locked --root /usr/local cargo-auditable@0.7.8
-ARG BUILDARCH TARGETARCH
-ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
-RUN case $TARGETARCH in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; esac; \
-    echo "$arch-unknown-linux-gnu" > /target; \
-    if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
-      apt-get update; \
-      apt-get install -y --no-install-recommends "gcc-${arch//_/-}-linux-gnu" "libc6-dev-$TARGETARCH-cross"; \
-      rm -rf /var/lib/apt/lists/*; \
-    fi; \
-    rustup target add "$(cat /target)"
-WORKDIR /src
-COPY . .
-# cargo-auditable records the gateway's crates in it, for the image's SBOM and for scanners.
-RUN target=$(cat /target); \
-    cargo auditable build --release --locked --target "$target" -p gateway; \
-    cp "target/$target/release/lemon3s-gateway" /
-
 FROM scratch AS zig-amd64
 ADD --checksum=sha256:3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a \
     https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz /zig.tar.xz
@@ -46,10 +26,19 @@ RUN apt-get update; \
     mkdir /opt/zig; \
     tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1; \
     rm /tmp/zig.tar.xz; \
-    cargo install --locked --root /usr/local cargo-zigbuild@0.24.1
+    cargo install --locked --root /usr/local cargo-zigbuild@0.24.1 cargo-auditable@0.7.8
 ENV PATH=/opt/zig:$PATH
 WORKDIR /src
 COPY . .
+
+# Linked statically with musl, so the image holds nothing else. cargo-auditable records the gateway's crates in
+# it, for the image's SBOM and for scanners.
+FROM zigbuild AS build
+ARG TARGETARCH
+RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
+    rustup target add "$target"; \
+    cargo auditable zigbuild --release --locked --target "$target" -p gateway; \
+    cp "target/$target/release/lemon3s-gateway" /
 
 # Linked statically with musl, so it runs on any distribution.
 FROM zigbuild AS build-cli
@@ -88,7 +77,7 @@ RUN rustup target add aarch64-pc-windows-gnullvm; \
 FROM scratch AS cli-windows-arm64
 COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/lemon3s.exe /lemon3s.exe
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM scratch
 COPY --from=build /lemon3s-gateway /lemon3s-gateway
 USER 10002:10002
 ENTRYPOINT ["/lemon3s-gateway"]
