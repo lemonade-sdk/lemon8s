@@ -1340,6 +1340,7 @@ mod tests {
             for sample in [
                 r#"l8s_gateway_first_token_seconds_count{kind="agent"} 0"#,
                 r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
+                r#"l8s_gateway_first_token_seconds_bucket{le="2.0",kind="chat"} 0"#,
             ] {
                 assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
             }

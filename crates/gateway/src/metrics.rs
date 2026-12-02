@@ -16,8 +16,9 @@ use crate::fields::{Route, Usage};
 /// The route of `/v1/models`, which carries no prompt.
 pub const MODELS: &str = "models";
 
-const FIRST_TOKEN_BUCKETS: [f64; 15] = [
-    0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.5, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0,
+/// With 2 s a bound, as the roadmap's chat target is.
+const FIRST_TOKEN_BUCKETS: [f64; 16] = [
+    0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0,
 ];
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
