@@ -102,6 +102,8 @@ tests:
           pattern: "may vouch"
 
   - it: names the node's address as the certificate's unless addresses are set
+    set:
+      node: node-a
     asserts:
       - matchRegexRaw:
           pattern: "must be in the certificate: the node's, unless you set\ntls\\.ipAddresses or tls\\.dnsNames"
@@ -112,3 +114,30 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: "must be in the certificate: one in tls\\.ipAddresses or tls\\.dnsNames"
+
+  - it: asks for the certificate's addresses when it knows no node
+    asserts:
+      - matchRegexRaw:
+          pattern: "must be in the certificate: set it in tls\\.ipAddresses or\ntls\\.dnsNames\\."
+      - notMatchRegexRaw:
+          pattern: "the node's"
+
+  - it: says the default engines serve keys with no tags when no engines are set
+    asserts:
+      - matchRegexRaw:
+          pattern: "--label for the tags of their data; the chart's default engines serve keys with none:"
+
+  - it: says nothing of default engines when engines are set
+    set:
+      node: node-a
+      models: [Qwen3-0.6B]
+      engines:
+        - name: finance
+          model: Qwen3-0.6B
+          tags: [finance]
+          ctxSize: 8192
+    asserts:
+      - matchRegexRaw:
+          pattern: "--label for the tags of their data:\n"
+      - notMatchRegexRaw:
+          pattern: "default engines"

@@ -7,7 +7,7 @@ save the certificate apps must trust:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "l8s.tlsSecret" . }} -o jsonpath='{.data.ca\.crt}' | base64 -d > l8s-ca.pem
 
 Give each person a User with their clearance, then, as a member of l8s:operators, a key, with
---label for the tags of their data; the chart's default engines serve keys with none:
+--label for the tags of their data{{ if not .Values.engines }}; the chart's default engines serve keys with none{{ end }}:
 
   l8s -n {{ .Release.Namespace }} session create --user ana
 {{- if not .Values.models }}
@@ -16,8 +16,9 @@ Lemonade runs offline and serves only the models in models. Declare some as the 
 "Declare models" section shows, then upgrade.
 {{- end }}
 
-The address apps use must be in the certificate: {{ if or .Values.tls.ipAddresses .Values.tls.dnsNames }}one in tls.ipAddresses or tls.dnsNames{{ else }}the node's, unless you set
-tls.ipAddresses or tls.dnsNames{{ end }}. Apps connect with OPENAI_BASE_URL=https://<address>:{{ .Values.service.port }}/v1
+The address apps use must be in the certificate: {{ if or .Values.tls.ipAddresses .Values.tls.dnsNames }}one in tls.ipAddresses or tls.dnsNames{{ else if include "l8s.node" . }}the node's, unless you set
+tls.ipAddresses or tls.dnsNames{{ else }}set it in tls.ipAddresses or
+tls.dnsNames{{ end }}. Apps connect with OPENAI_BASE_URL=https://<address>:{{ .Values.service.port }}/v1
 and the key as OPENAI_API_KEY, trusting l8s-ca.pem for this URL only; the playbook shows how, per
 app. A model's first request loads it, so it takes longer.
 {{- $source := include "l8s.tlsSource" . }}
