@@ -132,7 +132,8 @@ for _ in $(seq 60); do
   sleep 1
 done
 url=http://127.0.0.1:$port
-curl -sSf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
+# Not curl -o /dev/null, which Git Bash passes to a Windows curl that can't open it.
+curl -sSf --retry 60 --retry-delay 1 --retry-all-errors "$url/healthz" > /dev/null ||
   { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
 coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
 if [ "$distribution" = rancher-desktop ]; then
@@ -145,7 +146,7 @@ else
 fi
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
 # On every run, since each run's port-forward has a new port, and the CLI would send its saved session to the old one.
-if curl -sf -o /dev/null "$url/api/v2/users/first"; then
+if curl -sf "$url/api/v2/users/first" > /dev/null; then
   token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
     curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
     { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }

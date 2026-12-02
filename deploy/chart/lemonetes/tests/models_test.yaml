@@ -29,7 +29,7 @@ tests:
               }
         template: configmap.yaml
 
-  - it: waits in an init container, with Lemonade's image and only the volume, for its revision's download
+  - it: waits in an init container for its revision's download, then checks the pins offline
     template: deployment.yaml
     release:
       revision: 3
@@ -68,17 +68,30 @@ tests:
       - equal:
           path: spec.template.spec.initContainers[0].image
           value: example.com/lemonade-server:test
-      - notExists:
+      - equal:
           path: spec.template.spec.initContainers[0].env
+          value:
+            - name: HOME
+              value: /var/lib/lemonade
+            - name: LEMONADE_DEFAULTS_PATH
+              value: /etc/lemonade/defaults.json
       - equal:
           path: spec.template.spec.initContainers[0].volumeMounts
           value:
             - name: data
               mountPath: /var/lib/lemonade
+            - name: defaults
+              mountPath: /etc/lemonade
               readOnly: true
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'until \[ "\$\(cat /var/lib/lemonade/lemon3s-download 2>/dev/null\)" = 3 \]'
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/lemon3s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nconfig=\$HOME/\.config/lemonade/config\.json\n\[ ! -e "\$config" \] \|\| perl [^\n]*delete \$c->\{offline\};[^\n]*\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\n *sha256sum --strict --quiet -c "/etc/lemonade/\$pins" \|\| \{\n *echo "lemon3s: \$id differs from its pins\. .* kubectl -n lemonade exec deploy/lemonade -- lemonade delete \$id, and add it back\."\n *exit 2\n *\}\ndone < /etc/lemonade/models\.txt\n$'
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: lemonade (import|backends)
 
   - it: writes each model in Lemonade's own JSON, as a user model that never updates itself
     template: download.yaml
