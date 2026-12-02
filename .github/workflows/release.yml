@@ -469,6 +469,18 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.package.outputs.digest }}
 
+      - name: Attest the image for amd64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.amd64 }}
+
+      - name: Attest the image for arm64
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.arm64 }}
+
       - name: Attest the image's SBOM for amd64
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
