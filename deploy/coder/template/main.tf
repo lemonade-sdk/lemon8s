@@ -14,7 +14,7 @@ terraform {
 variable "image" {
   type        = string
   description = "The workspace image, built from deploy/coder/claude-code."
-  default     = "lemon8s-claude-code:2.1.334"
+  default     = "lemon8s-claude-code:dev"
 }
 
 variable "model" {

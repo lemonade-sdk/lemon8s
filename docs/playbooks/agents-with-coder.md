@@ -17,65 +17,43 @@ flowchart LR
 - **Their own key and tags:** the agent reaches models only through the gateway, with the person's key, so each conversation stays on the engine for its tags, as the [gateway](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) does for any app.
 - **A closed network:** a NetworkPolicy lets workspaces reach cluster DNS, Coder, and the gateway, and nothing else, not even Lemonade directly. Nothing reaches into a workspace except through Coder.
 
-## Before you start
+## Run the demo
 
-- lemon8s with the gateway, installed as the playbook's [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) says, in the `lemonade` namespace with the release name `lemonade`, so workspaces reach the gateway at `lemonade.lemonade.svc`, a name its certificate holds.
-- An engine for the agents, serving a model that calls tools well, for exactly the tags of the keys you'll give people; for keys with no tags, as below, an engine with `tags: []`. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more. Since the gateway turns prompt caching off, the engine processes those tokens, and the whole conversation, again at every turn.
-- Docker, to build the workspace's image, or on Windows, Rancher Desktop's `nerdctl`, and [Coder's CLI](https://coder.com/docs/install/cli), version 2.40.0.
+The demo takes a host with one of the Kubernetes distributions the README lists, or Windows with Rancher Desktop, to Claude Code answering through the gateway in a Coder workspace. [demo.sh](../../deploy/coder/demo.sh) runs every step, and CI runs the same script on every distribution and on Windows, with a small workspace of its own in place of Claude Code's.
 
-## Install
+You need `kubectl`, [Helm](https://helm.sh/docs/intro/install/), [jq](https://jqlang.org/download/), `curl`, and `openssl`, and to build the images, Docker on Linux, or Rancher Desktop's `nerdctl` on Windows, where you run the script in Git Bash. On kind and minikube, their own CLI loads the images; on K3s, RKE2, kubeadm, and k0s, `sudo` does.
 
-Run these from your clone of lemon8s; on Windows, in Git Bash.
+```bash
+git clone https://github.com/lemonade-sdk/lemon8s && cd lemon8s
+deploy/coder/demo.sh --distribution k3s
+```
 
-1. Build the workspace's image and load it into K3s. Claude Code's license doesn't allow others to redistribute it, so lemon8s publishes no image with it: the [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256 when you build.
+Give `--distribution` your distribution: `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, or `rancher-desktop`. The script keeps its files in `.demo`, the CLIs, the Coder password, and an operator's kubeconfig included, so only you should read them. It can run again after a failure, and continues from what's there. It:
 
-   ```bash
-   docker build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code
-   docker save lemon8s-claude-code:2.1.334 | sudo k3s ctr images import -
-   ```
+1. Builds the gateway's image, the `lemon8s` CLI, and the workspace's image, and loads the images into the cluster, since no one publishes them yet. Claude Code's license doesn't allow others to redistribute it, so lemon8s never publishes an image with it: the [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256 when you build.
+2. Installs lemon8s with its gateway, or adds the gateway to the README's install, with the model and engine in [demo.yaml](../../deploy/coder/demo.yaml): Qwen3-0.6B, small enough for any host's CPU, and an engine for keys with no tags. Without an install, it installs lemon8s on the CPU; for a GPU, install lemon8s as the README does first. It replaces the install's models and engines with the demo's, so run it on a test cluster, or before you declare your own.
+3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.0 from its own chart, checked by its SHA-256. [postgres.yaml](../../deploy/coder/postgres.yaml) is one PostgreSQL pod with a 1 GiB volume, for trying it out; for a team, use a managed database or one run by an operator such as [CloudNativePG](https://cloudnative-pg.io), with backups, and put its address in the `coder-db` Secret's `url`.
+4. Copies the gateway's certificate into the `agents` namespace, for workspaces to trust, gives ana a lemon8s User, and issues ana's key straight into the Secret ana's workspaces read, `lemon8s-key-ana`.
+5. Forwards Coder to <http://localhost:8080>, downloads Coder's CLI from it, makes ana Coder's first user, who administers it, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's model and its context, `ctxSize`. Claude Code doesn't know a local model's context: without the template's `context_tokens`, it assumes 1,000,000 tokens.
+6. Creates ana's workspace, `demo`, asks Claude Code to reply "pong", and checks that the workspace reaches the gateway, but not the internet or Lemonade's pod.
 
-   On other distributions, load it as the gateway's [step 1](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) shows for each. On Windows, build it in Rancher Desktop instead: `nerdctl --namespace k8s.io build -t lemon8s-claude-code:2.1.334 deploy/coder/claude-code`.
+Then sign in to Coder's dashboard at <http://localhost:8080> as `ana@example.com`, with the password in `.demo/coder-password`, and open Claude Code in the `demo` workspace. The port-forward runs in the background until the host restarts or you end it; the script starts it again. To reach the dashboard from another computer, forward the port over SSH, as the playbook's [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does. To serve it to a team, give Coder an HTTPS address of its own, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-2. Install PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder, which may make workspaces only in `agents`:
-
-   ```bash
-   kubectl create namespace coder
-   kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted
-   password=$(openssl rand -hex 16)
-   kubectl -n coder create secret generic coder-db --from-literal=password="$password" --from-literal=url="postgres://coder:$password@postgres:5432/coder?sslmode=disable"
-   kubectl apply -f deploy/coder/postgres.yaml -f deploy/coder/agents.yaml
-   helm install coder coder --repo https://helm.coder.com/v2 --version 2.40.0 --namespace coder -f deploy/coder/values.yaml
-   kubectl -n coder rollout status deploy/coder
-   ```
-
-   [postgres.yaml](../../deploy/coder/postgres.yaml) is one PostgreSQL pod with a 1 GiB volume, for trying it out. For a team, use a managed database or one run by an operator such as [CloudNativePG](https://cloudnative-pg.io), with backups, and put its address in the `coder-db` Secret's `url`.
-
-3. Let workspaces trust the gateway's certificate. When the certificate changes, as the playbook's step 3 says, replace this ConfigMap and restart the workspaces:
-
-   ```bash
-   kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > lemon8s-ca.pem
-   kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt=lemon8s-ca.pem
-   ```
-
-4. Open Coder, create its first user, who administers it, and push the template, with the model's name in `models` and its engine's `ctxSize`:
-
-   ```bash
-   kubectl -n coder port-forward svc/coder 8080:80 >/dev/null &
-   coder login http://localhost:8080
-   coder templates push claude-code -d deploy/coder/template --variable model=<model> --variable context_tokens=<its engine's ctxSize> --yes
-   ```
-
-   Claude Code doesn't know a local model's context: without `context_tokens`, it assumes 1,000,000 tokens.
-
-Coder's dashboard is then at <http://localhost:8080>. To reach it from another computer, forward the port over SSH, as the playbook's [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does. To serve it to a team, give Coder an HTTPS address of its own, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
+Qwen3-0.6B answers, but it's too small for real work. For a model that calls tools well, on a GPU, change the model in `demo.yaml`, with its pins, as [Declare models](lemonade-on-kubernetes.md#declare-models) says, and its engine's `ctxSize`, then run the script again. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more.
 
 ## Give a person an agent
 
-1. Add them in Coder's dashboard, under **Admin settings**, **Users**, or with `coder users create --username ana --email ana@example.com`.
-2. Give them a lemon8s User, as in the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway), then, with `operator.json` from those steps, issue their key straight into the Secret their workspaces read, named for their Coder username, so it's never shown:
+These steps use the CLIs and the operator's kubeconfig the demo left in `.demo`, from the repository's root:
+
+```bash
+export CODER_CONFIG_DIR=$PWD/.demo/coder-config PATH=$PWD/.demo/bin:$PATH
+```
+
+1. Add them to Coder, in the dashboard's **Admin settings**, **Users**, or with `coder users create --username lee --email lee@example.com`, which prints their password.
+2. Give them a lemon8s User, with the tags they're cleared for, as the playbook's [gateway steps](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) do, then issue their key straight into the Secret their workspaces read, named for their Coder username:
 
    ```bash
-   kubectl -n agents create secret generic lemon8s-key-ana --from-literal=key="$(KUBECONFIG=operator.json ./lemon8s -n lemonade session create --user ana --expires 30d)"
+   kubectl -n agents create secret generic lemon8s-key-lee --from-literal=key="$(KUBECONFIG=.demo/operator.json lemon8s -n lemonade session create --user lee --expires 30d)"
    ```
 
    Add `--label` with tags to give the key tags, as long as an engine serves the template's model for exactly those tags.
@@ -84,16 +62,18 @@ Coder's dashboard is then at <http://localhost:8080>. To reach it from another c
 A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To give them a new one, delete their Secret, issue a key into it again, and restart their workspaces. To take an agent's access away, close its key, then delete the Secret:
 
 ```bash
-kubectl -n agents get secret lemon8s-key-ana -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=operator.json ./lemon8s -n lemonade session close
-kubectl -n agents delete secret lemon8s-key-ana
+kubectl -n agents get secret lemon8s-key-lee -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=.demo/operator.json lemon8s -n lemonade session close
+kubectl -n agents delete secret lemon8s-key-lee
 ```
+
+When the gateway's certificate changes, as the playbook's gateway step 3 says, copy it into the `lemon8s-ca` ConfigMap again, as `demo.sh` does, and restart the workspaces.
 
 ## Open Claude Code
 
 - **In the browser:** the workspace's **Claude Code** button opens it in a terminal in the browser, and **Terminal** opens a shell.
-- **From a terminal:** `coder ssh -t <workspace> -- claude`, or `coder ssh <workspace>` and then `claude`. A question for one answer: `coder ssh <workspace> -- 'claude -p "<question>"'`.
+- **From a terminal:** `coder ssh -t demo -- claude`, or `coder ssh demo` and then `claude`. A question for one answer: `coder ssh demo -- 'claude -p "<question>"'`.
 - **The first time,** Claude Code asks for a text style, shows its security notes, and asks whether you trust the folder. In the home folder, the answer lasts only that session; in a project's folder, Claude Code keeps it.
-- **Code in and out:** workspaces can't reach the internet, so they can't clone from GitHub. Copy a folder in with `tar -c -C <folder> . | coder ssh <workspace> -- 'mkdir -p project && tar -x -C project'`, and back out with `coder ssh <workspace> -- 'tar -c -C project .' | tar -x -C <folder>`. To let workspaces reach a Git server of your own, add its address to the egress of the NetworkPolicy in [agents.yaml](../../deploy/coder/agents.yaml).
+- **Code in and out:** workspaces can't reach the internet, so they can't clone from GitHub. Copy a folder in with `tar -c -C <folder> . | coder ssh demo -- 'mkdir -p project && tar -x -C project'`, and back out with `coder ssh demo -- 'tar -c -C project .' | tar -x -C <folder>`. To let workspaces reach a Git server of your own, add its address to the egress of the NetworkPolicy in [agents.yaml](../../deploy/coder/agents.yaml).
 
 ## Add another agent
 
@@ -115,12 +95,14 @@ Coder's registry modules that install an agent when the workspace starts need th
 
 ## Uninstall
 
-`helm -n coder uninstall coder`, then `kubectl delete namespace coder agents`, removes Coder, its database, and every workspace, with their volumes, keys, and CA. The keys still work at the gateway until you close them, or delete their Users.
+`helm -n coder uninstall coder`, then `kubectl delete namespace coder agents`, removes Coder, its database, and every workspace, with their volumes, keys, and CA. The keys still work at the gateway until you close them, or delete their Users. End the port-forward to Coder, then remove `.demo`. The playbook's [Uninstall](lemonade-on-kubernetes.md#uninstall) removes lemon8s.
 
 ## Troubleshooting
 
-**A workspace never connects.** `kubectl -n agents describe pod` shows why. `CreateContainerConfigError`, with `secret "lemon8s-key-<name>" not found` among its events, means the person has no key yet: issue one, as in [Give a person an agent](#give-a-person-an-agent). `ErrImagePull` or `ImagePullBackOff` means the image isn't on the node: load it, as in the install's step 1.
+**A workspace never connects.** `kubectl -n agents describe pod` shows why. `CreateContainerConfigError`, with `secret "lemon8s-key-<name>" not found` among its events, means the person has no key yet: issue one, as in [Give a person an agent](#give-a-person-an-agent). `ErrImagePull` or `ImagePullBackOff` means the image isn't on the node: run the demo's script again with your distribution.
 
-**Claude Code says "SSL certificate verification failed".** The `lemon8s-ca` ConfigMap is missing or holds an old certificate. Create it again, as in the install's step 3, and restart the workspace.
+**`demo.sh` stops.** The lines before it say which step failed: fix that, and run the script again, which continues from what's there. `Coder didn't answer at localhost:8080` means another program holds port 8080.
+
+**Claude Code says "SSL certificate verification failed".** The `lemon8s-ca` ConfigMap is missing or holds an old certificate. Copy the certificate into it again, as `demo.sh` does, and restart the workspace.
 
 **Claude Code says "There's an issue with the selected model", or reports an API error.** The gateway refused the request; the playbook's [Troubleshooting](lemonade-on-kubernetes.md#troubleshooting) table says why for each code. A 403 usually means no engine serves the template's model for the key's tags, and a 401 that the key was closed or expired.

@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# The agents demo that docs/playbooks/agents-with-coder.md describes: lemon8s with its gateway, Coder, and
+# a workspace whose agent answers through the gateway. Run it from the repository's root; it keeps its
+# files, keys and CLIs included, in .demo.
+set -euo pipefail
+
+usage() {
+  echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|rancher-desktop" \
+    "[--workspace DIRECTORY] [--gateway-image IMAGE]" >&2
+  exit 2
+}
+
+distribution=
+workspace=deploy/coder/claude-code
+gateway_image=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --distribution | --workspace | --gateway-image) [ $# -ge 2 ] || usage ;;&
+    --distribution) distribution=$2 ;;
+    --workspace) workspace=$2 ;;
+    --gateway-image) gateway_image=$2 ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+case $distribution in
+  k3s | rke2 | kubeadm | k0s | kind | minikube | rancher-desktop) ;;
+  *) usage ;;
+esac
+if [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; then
+  echo "$workspace needs a Dockerfile and a check.sh" >&2
+  exit 2
+fi
+
+# Git Bash on Windows would otherwise rewrite paths meant for the workspace, such as /etc/lemon8s.
+export MSYS_NO_PATHCONV=1
+export CODER_CONFIG_DIR=$PWD/.demo/coder-config
+(umask 077 && mkdir -p .demo/bin)
+# K0S runs k0s where it isn't on the host's PATH, such as in a container: docker exec -i k0s k0s
+read -ra k0s <<< "${K0S:-sudo k0s}"
+
+build() {
+  if [ "$distribution" = rancher-desktop ]; then
+    nerdctl --namespace k8s.io build -t "$1" "$2"
+    return
+  fi
+  docker build -t "$1" "$2"
+  case $distribution in
+    k3s) docker save "$1" | sudo k3s ctr images import - ;;
+    rke2) docker save "$1" | sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import - ;;
+    kubeadm) docker save "$1" | sudo ctr -n k8s.io images import - ;;
+    k0s) docker save "$1" | "${k0s[@]}" ctr images import - ;;
+    kind) kind load docker-image "$1" ;;
+    minikube) minikube image load "$1" ;;
+  esac
+}
+
+echo "== Building the images, which no one publishes yet, and loading them into the cluster"
+lemon8s=lemon8s
+if [ -z "$gateway_image" ]; then
+  gateway_image="lemon8s-gateway:dev"
+  build "$gateway_image" crates
+  if [ "$distribution" = rancher-desktop ]; then
+    nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
+  else
+    docker build --target cli --output type=local,dest=.demo/bin crates
+  fi
+  lemon8s=.demo/bin/lemon8s
+fi
+workspace_image="lemon8s-$(basename "$workspace"):dev"
+build "$workspace_image" "$workspace"
+
+echo "== lemon8s with its gateway, and an engine for agents"
+kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemon8s/crds/
+first=()
+if ! helm -n lemonade status lemonade >/dev/null 2>&1; then
+  kubectl create namespace lemonade --dry-run=client -o yaml | kubectl apply -f -
+  kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted --overwrite
+  first=(--set devices=null --set backend=cpu --set service.type=ClusterIP)
+fi
+node=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].spec.nodeName}' 2>/dev/null || true)
+[ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+helm upgrade --install lemonade deploy/chart/lemon8s --namespace lemonade --reset-then-reuse-values "${first[@]}" \
+  -f deploy/coder/demo.yaml --set gateway.image="$gateway_image" --set node="$node"
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=5m
+engine=$(helm -n lemonade get values lemonade --all -o json | jq -b -c '.engines[0]')
+
+echo "== PostgreSQL, the agents namespace, and Coder"
+curl -fsSL -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.0.tgz
+echo "6980d17e7ca38df57fd0f5e40e10fbb825539a463015ce9a6c722603651821b2  .demo/coder-chart.tgz" | sha256sum -c -
+kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
+kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
+if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
+  password=$(openssl rand -hex 16)
+  kubectl -n coder create secret generic coder-db --from-literal=password="$password" \
+    --from-literal=url="postgres://coder:$password@postgres:5432/coder?sslmode=disable"
+fi
+kubectl apply -f deploy/coder/postgres.yaml -f deploy/coder/agents.yaml
+helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml
+kubectl -n coder rollout status deploy/postgres --timeout=5m
+kubectl -n coder rollout status deploy/coder --timeout=5m
+
+echo "== The gateway's certificate for workspaces, and a key for ana"
+kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon8s-ca.pem
+kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt=.demo/lemon8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n lemonade get users.lemon8s.io ana >/dev/null 2>&1 || kubectl -n lemonade apply -f - <<'EOF'
+apiVersion: lemon8s.io/v1alpha1
+kind: User
+metadata: {name: ana}
+spec: {clearance: []}
+EOF
+if ! kubectl -n agents get secret lemon8s-key-ana >/dev/null 2>&1; then
+  (umask 077 && kubectl config view --raw -o json |
+    jq -b '.users[].user += {"as": "lemon8s-demo", "as-groups": ["lemon8s:operators"]}' > .demo/operator.json)
+  key=$(KUBECONFIG=.demo/operator.json "$lemon8s" -n lemonade session create --user ana --expires 30d)
+  kubectl -n agents create secret generic lemon8s-key-ana --from-literal=key="$key"
+fi
+
+echo "== Coder's first user, ana, and the template"
+if ! curl -sf -o /dev/null http://localhost:8080/healthz; then
+  nohup kubectl -n coder port-forward svc/coder 8080:80 > .demo/port-forward.log 2>&1 &
+  curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz ||
+    { echo "Coder didn't answer at localhost:8080; .demo/port-forward.log says why" >&2; exit 1; }
+fi
+if [ "$distribution" = rancher-desktop ]; then
+  coder=.demo/bin/coder.exe
+  curl -fsSL -o "$coder" http://localhost:8080/bin/coder-windows-amd64.exe
+else
+  coder=.demo/bin/coder
+  curl -fsSL -o "$coder" http://localhost:8080/bin/coder-linux-amd64
+  chmod +x "$coder"
+fi
+if ! "$coder" whoami >/dev/null 2>&1; then
+  (umask 077 && openssl rand -hex 16 > .demo/coder-password)
+  "$coder" login http://localhost:8080 --first-user-username ana --first-user-email ana@example.com --first-user-full-name Ana \
+    --first-user-password "$(cat .demo/coder-password)" --first-user-trial=false
+fi
+"$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
+  --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
+
+echo "== ana's workspace, demo, and its agent's answer through the gateway"
+if "$coder" show demo >/dev/null 2>&1; then
+  "$coder" update demo --yes
+else
+  "$coder" create --template claude-code demo --yes
+fi
+"$coder" ssh demo -- sh -s < "$workspace/check.sh"
+lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
+gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon8s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13308/readyz || true")
+internet=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' https://github.com || true")
+direct=$("$coder" ssh demo -- "curl -s -m 5 -o /dev/null -w '%{http_code}' http://$lemonade:13305/live || true")
+echo "From the workspace, the gateway answers $gateway, the internet $internet, and Lemonade's pod $direct, where 000 is no answer."
+[ "$gateway" = 200 ] && [ "$internet" = 000 ] && [ "$direct" = 000 ]
+
+cat <<EOF
+
+The demo runs. Coder's dashboard is at http://localhost:8080, through a port-forward in the background:
+sign in as ana@example.com, with the password in .demo/coder-password, and open the workspace demo.
+From this terminal: CODER_CONFIG_DIR=.demo/coder-config $coder ssh -t demo -- claude
+EOF
