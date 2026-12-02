@@ -49,6 +49,8 @@ The GPU, which WSL2 offers only as `/dev/dxg`, doesn't work there yet, and WSL2 
 helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set backend=rocm
 ```
 
+On ROCm, an engine leaves its GPU local memory for the next process on the GPU to read, which Vulkan engines, with the chart's `radv_clear_lds=true`, don't: [security.md](../security.md#threats) states the risk.
+
 Other settings work the same way:
 
 - **Run on the CPU only:** `--set "devices.amd\.com/gpu=0" --set backend=cpu`. To give the pod the GPU again: `--set "devices.amd\.com/gpu=1" --set backend=auto`.

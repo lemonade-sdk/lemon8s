@@ -286,8 +286,52 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - The setting protects only the processes that set it, so every GPU program on the host would need it, a workstation owner's applications included.
   - The first token came sooner with the setting in all 14 block pairs, but the setting also started first in every block, so start order can't be ruled out.
   - The kernel's own isolation mode, which clears the GPU between processes, isn't tested.
-  - Other GPUs and back ends weren't tested.
+  - Other GPUs weren't tested; the next finding covers ROCm.
 - **Grade:** one session for the leak; one session with randomized blocks for the cost.
+
+### On a Strix Halo, llama.cpp and vLLM on ROCm ran in a restricted pod, and a ROCm process left all of its GPU local memory for the next process to read
+
+- **Device:** the Strix Halo's GPU, on ROCm, and on Vulkan for some writers and listeners.
+- **Evidence, the recipes:**
+
+| Check | `llamacpp` on ROCm | `vllm` on ROCm |
+| --- | --- | --- |
+| Loads and serves | Passed. The load took 1.4 s with the build installed, and 90 s the first time, when Lemonade also installed llama.cpp b12223 and TheRock 10.1.0. GTT rose 3.7 GiB | Passed. The load took 164 s, 96 s of it the engine's start: profiling, KV cache allocation, and warm-up. GTT rose 7.4 GiB: 1.6 GB of FP16 weights and a fixed 4 GiB KV cache of 239,057 tokens |
+| A streamed `/v1/messages` request with one tool, `get_weather` | Passed: a `tool_use` block with the arguments `{"city": "Paris"}` and `stop_reason: tool_use`, its first event after 0.20 s | Passed the same way, its first event after 0.13 s, though Lemonade's registry doesn't label the model `tool-calling` |
+| A repeated 2K-token prefix: 10 requests with it, 11 without | Passed: 1,992 `cached_tokens` on every request with it, and 7–10 on those without. The first token came after 0.034 s (0.033–0.035) with it, against 0.93 s (0.93–0.95) without | Passed, by time and by vLLM's counter: the first token came after 0.070 s (0.068–0.072) with it, against 0.230 s (0.229–0.231) without, and vLLM's cumulative prefix-cache hit rate was 69.0% after the requests with it. Lemonade doesn't start vLLM with `--enable-prompt-tokens-details`, so there's no count per request. vLLM warns that prefix caching on Qwen3.5's Mamba layers is experimental |
+| Needs beyond the restricted pod | None | A uid listed in the image's `/etc/passwd` |
+
+- **vLLM and the uid:** as a uid missing from the image's `/etc/passwd`, vLLM crashed at import with `KeyError: 'getpwuid(): uid not found: <uid>'`, from PyTorch's call to `getpass.getuser()`. As uid 10001, the image's `lemonade` user and the chart's uid, it ran. llama.cpp ran as either uid.
+- **Evidence, the leak:** the Vulkan proof of concept of the previous finding has no ROCm side, and without a known value, a listener can't tell whose data it read: a Vulkan listener beside an idle ROCm engine read 131,070 of 131,072 words non-zero. So a HIP port of the probe writes a known canary, `0x5F3759DF`, into 16 KiB of local memory in each of 1,024 workgroups, over and over, and its listener copies 32 workgroups' 4,096 words of uninitialized local memory, 512 KiB, in each iteration. Writer and listener ran as two processes on the GPU, for 20 s per case:
+
+| Writer | Listener | ROCm runtime | Iterations with the canary | Canary per iteration |
+| --- | --- | --- | --- | --- |
+| None | HIP | TheRock 10.1.0 | 0 of 378,540 | 0 |
+| HIP | HIP | TheRock 10.1.0 | 386,494 of 386,494 | 512 KiB, every word read |
+| HIP | Vulkan, the previous finding's listener | TheRock 10.1.0 | 836 of 836 | 512 KiB |
+| Vulkan, Mesa's default | HIP | TheRock 10.1.0 | 347,526 of 347,527 | 512 KiB |
+| Vulkan, `radv_clear_lds=true` | HIP | TheRock 10.1.0 | 0 of 352,219 | 0 |
+| None | HIP | vLLM's ROCm 7.12.0 | 0 of 327,685 | 0 |
+| HIP | HIP | vLLM's ROCm 7.12.0 | 338,204 of 338,204 | 512 KiB |
+| Vulkan, `radv_clear_lds=true` | HIP | vLLM's ROCm 7.12.0 | 0 of 301,627 | 0 |
+
+- **The writer decides, not the listener's API:** a Vulkan writer with `radv_clear_lds=true` left nothing, even for a HIP listener. A HIP writer left all of its local memory for the next process, HIP or Vulkan, on both ROCm runtimes, and neither runtime has a setting like `radv_clear_lds`.
+- **Conditions:**
+  - 2026-12-01, one session; the common conditions above.
+  - Lemonade 2026.48.3, in a pod in a namespace that enforces restricted Pod Security, which admitted it: uid and gid 10001, as in the chart; `runAsNonRoot`; no privilege escalation; every capability dropped; seccomp `RuntimeDefault`; a read-only root file system; no `hostPath`; and the default `/dev/shm`. Models and engine builds sat on a PersistentVolumeClaim, with one more supplemental group only to write its directory.
+  - The GPU's render node and `/dev/kfd` came from one resource of squat/generic-device-plugin, built from source, with the `render` group as a supplemental group. `radv_clear_lds=true` was set, as the chart sets it; ROCm doesn't read it.
+  - `llamacpp`: Qwen3-4B-Instruct-2507 at Q4_K_M, unsloth's GGUF file, on Lemonade's `rocm-stable` llama.cpp b12223 with TheRock 10.1.0, for gfx1151. Lemonade's flags: `--ctx-size 8192 --jinja --metrics --temp 0.6 --top-p 0.85 --top-k 20 --min-p 0.0 --repeat-penalty 1.0 --parallel 1`, with its own sampling defaults, since the model set no arguments.
+  - `vllm`: Qwen3.5-0.8B at FP16 (`Qwen/Qwen3.5-0.8B`), the smallest chat model in Lemonade's vLLM registry, on Lemonade's build of vLLM 0.20.1 with ROCm 7.12.0, for gfx1151. Lemonade's settings: `enable_auto_tool_choice`, `tool_call_parser qwen3_coder`, `max_model_len 8192`, `enforce_eager`, `kv_cache_memory_bytes` of 4 GiB, and `enable_prefix_caching`.
+  - Requests went to Lemonade directly, not through the gateway, and the first token was timed at the client, to the first streamed event with content. The prefix test sent `/v1/chat/completions` requests with `max_tokens` 32 and temperature 0, each with a new question after the prefix, or after a new prefix for the requests without it. The tool test sent `max_tokens` 256.
+  - The HIP probe was built with TheRock 10.1.0's `hipcc --offload-arch=gfx1151 -O2`.
+- **Limits:**
+  - One session: one load per recipe, and one 20 s run per leak case.
+  - One small model per recipe.
+  - A pod with the chart's security settings, not an install of the chart: no download Job, no NetworkPolicy, no AMD device plugin, and a llama.cpp engine without the chart's `--cache-ram 0 --no-cache-idle-slots`.
+  - A process per registered name wasn't checked for vLLM.
+  - The kernel's isolation mode, which clears the GPU between processes, isn't tested.
+  - Lemonade's two ROCm builds on gfx1151 only.
+- **Grade:** one session.
 
 ### Within a label, conversations that outnumber an engine's slots evict each other's cache unless the host-memory cache can hold them
 
@@ -460,7 +504,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - On a shared host, the times are observations, not benchmarks.
 - **Grade:** one session.
 
-### On a Strix Halo's GPU, Qwen3.6-35B-A3B passed 15 of 15 Claude Code tasks, the most of four models, and kept a planted code through compaction
+### On a Strix Halo's GPU, Qwen3.6-35B-A3B and gpt-oss-120b each passed 15 of 15 Claude Code tasks and recalled a planted code after compaction
 
 - **Device:** the Strix Halo's GPU.
 - **Evidence:** five small tasks, each passed or failed by its test command, 3 times per task per model, so 15 runs per model:
@@ -471,6 +515,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 | Qwen3-Coder-30B-A3B-Instruct, Q4_K_M | 14 | 2, 3, 3, 3, 3 | 38.9 s (28.7–46.5) | 0.32 s (0.44), 189 | 10.4 s | 0.994 |
 | Qwen3-30B-A3B-Instruct-2507, Q4_0 | 10 | 2, 2, 3, 2, 1 | 52.2 s (25.7–83.6) | 0.32 s (0.56), 192 | 9.1 s | 0.988 |
 | gpt-oss-20b, Q4_K_M | 10 | 3, 3, 1, 0, 3 | 46.8 s (17.2–168.5) | 0.21 s (0.28), 122 | 5.3 s | 0.985 |
+| gpt-oss-120b, Q4_K_M | 15 | 3, 3, 3, 3, 3 | 27.8 s (17.7–55.1) | 0.51 s (0.73), 160 | 0.40 s, with the previous run's prefix still cached | 0.989 |
 
 - **Failed runs,** one cause per run, taken from its logs in this order of precedence: an HTTP 500 from llama-server's output parser, work on files outside the repository, then the 30-turn cap. No failed run had another cause.
 
@@ -480,10 +525,12 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 | Qwen3-Coder-30B-A3B-Instruct | 1 | 0 | 1 (implement) | 0 |
 | Qwen3-30B-A3B-Instruct-2507 | 5 | 0 | 5 (CSV twice, implement, rename, and bug fix) | 0; the bug-fix run also hit it |
 | gpt-oss-20b | 5 | 4 (rename 3 times, flag once) | 0 | 1 (flag, with no test added) |
+| gpt-oss-120b | 0 | 0 | 0 | 0 |
 
 - **The prompt cache:** a session's first call read Claude Code's instructions and tools, a median of 9.6K–9.8K prompt tokens with the Qwen models' tokenizers and 7.8K with gpt-oss-20b's. At the median, each model's later calls read 98.5–99.4% of their prompts from the slot's cache.
 - **gpt-oss-20b's errors:** 43 HTTP 500 responses on `/v1/messages`, in 5 of its 15 runs, each with llama-server's message "The model produced output that does not match the expected peg-native format", and 7 errors in mid-stream. Claude Code retried, then ended 4 of those sessions on the error. No other model got an HTTP error.
 - **Work outside the repository:** in the 6 such runs, Qwen3-Coder-30B-A3B-Instruct and Qwen3-30B-A3B-Instruct-2507 opened or wrote files under `HOME` instead of in the repository, Claude Code's working directory, then reported success. Qwen3-30B-A3B-Instruct-2507's files included Claude Code's own `~/.claude/projects/` directory.
+- **gpt-oss-120b's memory:** loaded, it left 3,076 MiB of the 64,043 MiB of GTT free, and GTT in use peaked at 61,055 MiB during its runs, sampled every second. Host memory available fell by as much as GTT rose, so nothing spilled into ordinary process memory. The load took 16.8 s.
 - **No run** ran out of context or timed out. One gpt-oss-20b run passed its test after hitting the 30-turn cap, and counts as passed.
 - **Compaction,** one session per model, with Claude Code's context set to 24,576 tokens, 8,192 below the engine's:
 
@@ -493,6 +540,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 | Qwen3-30B-A3B-Instruct-2507 | 2, after turn 1 hit its 5-turn cap | 2, of 1,877–2,283 characters | 2 of 2 | The correct code |
 | Qwen3-Coder-30B-A3B-Instruct | 1 | 2, of 2,463–2,508 characters | 1 of 2 | No answer: told not to read any file, it called Read and Bash, and hit the 3-turn cap |
 | gpt-oss-20b | 2 | 3, of 1,908–5,041 characters | 0 of 3 | A code it invented |
+| gpt-oss-120b | 1 | 2, of 3,087–3,862 characters | 1 of 2 | The correct code |
 
 - **Claude Code's output budget:** with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=24576` alone, Claude Code answered on turns 1 and 2 that the prompt was too long, without sending a request: Lemonade logged none. It reserves its default output budget inside the context it's given. With `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096` added, it sent every turn, and the table above comes from that second attempt.
 - **Conditions:**
@@ -500,12 +548,13 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - Lemonade 2026.48.3, in a privileged pod, on Vulkan, with its llama-server b12233 and `radv_clear_lds=true`.
   - Lemonade's `ctx_size` of 32,768 with `--parallel 2 --kv-unified`: two slots sharing one 32,768-token KV cache, so one request could use all 32,768 tokens, the context per request of the chart's `ctxSize: 32768`.
   - `--cache-ram 0 --no-cache-idle-slots`, as the chart sets, and the prompt cache on. No `-ngl`, `-fa`, `-b`, or `-ub` flag, so llama.cpp's defaults.
-  - The models of Lemonade's registry, all unsloth's GGUF files: Qwen3.6-35B-A3B at UD-Q4_K_XL, with its F16 `mmproj` file; Qwen3-Coder-30B-A3B-Instruct at Q4_K_M; Qwen3-30B-A3B-Instruct-2507 at Q4_0, the registry's quantization, not the Q4_K_M of the other findings; and gpt-oss-20b at Q4_K_M. Each model loaded before its run's clock started.
+  - The models of Lemonade's registry, all unsloth's GGUF files: Qwen3.6-35B-A3B at UD-Q4_K_XL, with its F16 `mmproj` file; Qwen3-Coder-30B-A3B-Instruct at Q4_K_M; Qwen3-30B-A3B-Instruct-2507 at Q4_0, the registry's quantization, not the Q4_K_M of the other findings; gpt-oss-20b at Q4_K_M; and gpt-oss-120b at Q4_K_M, in two files. Each model loaded before its run's clock started.
   - Claude Code 2.1.334, from npm, in a container on the host with host networking, from `node:24-bookworm-slim` (Node 24.23.0), with Debian's Python 3.11.2, pytest 7.2.1, and Git 2.39.5 for the tasks' tests. `HOME` was a new directory for each run, apart from the repository.
   - Claude Code called Lemonade's `/v1/messages` directly, not through the gateway, with `ANTHROPIC_BASE_URL` at Lemonade, `ANTHROPIC_AUTH_TOKEN` set to Lemonade's API key, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_SUBAGENT_MODEL` all set to the model under test, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, and `DISABLE_AUTOUPDATER=1`. The task runs didn't set `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
   - Each run: `claude -p "<task>" --output-format stream-json --verbose --max-turns 30 --allowedTools Read Write Edit Bash`, then the task's test command in the same image with no network, after the original test files were put back.
   - The tasks, each in a new Git repository, each test checked to fail on the starting files and to pass with a reference fix: (1) implement `slugify` to pass 5 given tests; (2) fix a planted off-by-one error in `moving_average`, with 3 tests; (3) add a `--shout` flag to an argparse CLI, with a test, where a hidden test of the flag must pass and the repository's test file must name `--shout`; (4) rename `calc_total` to `compute_invoice_total` across three modules and the tests, where a hidden test must pass and no `calc_total` may remain; (5) write a script that sums the `amount` column of a 40-row CSV file with quoted commas, to the known total of 46,924.
-  - The order: 3 blocks, one per repetition, each a random permutation of the 20 pairs of model and task.
+  - The order: for the first four models, 3 blocks, one per repetition, each a random permutation of the 20 pairs of model and task. gpt-oss-120b ran after them, its 15 runs in a random order of their own, then its compaction session, all on one loaded engine. So a session's first call usually found the previous run's identical prompt still in the slot's cache, which the interleaved models' first calls rarely did.
+  - A watcher read GTT every second during gpt-oss-120b's runs, to stop them if less than 256 MiB stayed free.
   - For each call, the prompt tokens read, output tokens, and TTFT from Lemonade's log, and the prompt's size from llama-server's slot release.
   - Compaction: `CLAUDE_CODE_MAX_CONTEXT_TOKENS=24576` and `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096`. Each turn ran `claude -p --max-turns 5 --allowedTools Read`, with `--continue` after the first turn, and read one file of about 4,250 words, the first of which held the planted code. After Claude Code's `compact_boundary` event, one more turn, with `--max-turns 3`, asked for the code from memory.
 - **Limits:**
@@ -514,7 +563,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
   - Claude Code called Lemonade directly, not through the gateway, outside a Coder workspace.
   - `HOME` and the repository were separate directories. In a workspace, a project sits inside the home folder, and that layout wasn't tested.
   - The engines ran without the flags that [design.md](design.md#engine-flags-planned) plans: `-fa on`, and `-b 2048 -ub 2048` for these mixture-of-experts models.
-  - gpt-oss-120b wasn't run.
+  - gpt-oss-120b ran after the other models, not interleaved with them, so its first calls' times don't compare with theirs.
 - **Grade:** one session, with the runs in randomized order.
 
 ### Published agent sandboxes are small and mostly idle at the median, with a large tail
@@ -666,7 +715,7 @@ On main, each label gets its own engines, and the prompt cache is shared only wi
 - **Agent workspaces on a Strix Halo:** a workspace's memory, CPU use, and start time, Coder's own footprint beside the engines, and Claude Code in a workspace, through the gateway, on the GPU.
 - **Real agents beside an engine:** every agent load here is synthetic.
 - **How many people one host serves:** no public trace gives a team's arrivals or how many requests one person has in flight, and we measured one request at a time per engine.
-- **Models larger than Qwen3-30B-A3B,** except Qwen3.6-35B-A3B in the Claude Code tasks, and a GTT cap raised above 62.5 GiB.
+- **Models larger than Qwen3-30B-A3B,** except Qwen3.6-35B-A3B and gpt-oss-120b in the Claude Code tasks, and a GTT cap raised above 62.5 GiB.
 - **The cost of an engine per label** against one engine serving several labels' conversations together.
 - **The cache-off cost at 64K and 128K tokens:** the run is in progress.
 - **A workstation owner's real applications,** and their use of the GPU beside the engines.
