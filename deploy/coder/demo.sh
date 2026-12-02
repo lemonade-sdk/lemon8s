@@ -126,16 +126,18 @@ if ! kubectl -n agents get secret lemon8s-key-ana >/dev/null 2>&1; then
 fi
 
 echo "== Coder's first user, ana, and the template"
-if ! curl -sf -o /dev/null http://localhost:8080/healthz; then
+# Not localhost, which can reach one server over IPv4 and another over IPv6, so curl and Coder's CLI agree.
+url=http://127.0.0.1:8080
+if ! curl -sf -o /dev/null "$url/healthz"; then
   nohup kubectl -n coder port-forward svc/coder 8080:80 > .demo/port-forward.log 2>&1 &
-  curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz ||
-    { echo "Coder didn't answer at localhost:8080; .demo/port-forward.log says why" >&2; exit 1; }
+  curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/healthz" ||
+    { echo "Coder didn't answer at $url; .demo/port-forward.log says why" >&2; exit 1; }
 fi
-# Through the Kubernetes API, since any program on the host can hold localhost:8080.
+# Through the Kubernetes API, since any program on the host can hold the port.
 coder_service=/api/v1/namespaces/coder/services/coder:80/proxy
 deployment=$(kubectl get --raw "$coder_service/api/v2/buildinfo" | jq -b -r .deployment_id)
-curl -sf http://localhost:8080/api/v2/buildinfo | jq -b -e --arg id "$deployment" '.deployment_id == $id' >/dev/null ||
-  { echo "Another Coder answers at localhost:8080: end the program that holds the port, and run the script again" >&2; exit 1; }
+curl -sf "$url/api/v2/buildinfo" | jq -b -e --arg id "$deployment" '.deployment_id == $id' >/dev/null ||
+  { echo "Another Coder answers at $url: end the program that holds the port, and run the script again" >&2; exit 1; }
 if [ "$distribution" = rancher-desktop ]; then
   coder=.demo/bin/coder.exe
   kubectl get --raw "$coder_service/bin/coder-windows-amd64.exe" > "$coder"
@@ -146,14 +148,14 @@ else
 fi
 [ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
 if ! "$coder" whoami >/dev/null 2>&1; then
-  if curl -sf -o /dev/null http://localhost:8080/api/v2/users/first; then
+  if curl -sf -o /dev/null "$url/api/v2/users/first"; then
     token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
-      curl -sf -H 'Content-Type: application/json' -d @- http://localhost:8080/api/v2/users/login | jq -b -r .session_token) ||
+      curl -sf -H 'Content-Type: application/json' -d @- "$url/api/v2/users/login" | jq -b -r .session_token) ||
       { echo "Coder refused ana's password in .demo/coder-password" >&2; exit 1; }
     # On stdin, the token stays out of the process list; with stdout elsewhere, login opens no browser.
-    printf '%s\n' "$token" | "$coder" login http://localhost:8080 >/dev/null
+    printf '%s\n' "$token" | "$coder" login "$url" >/dev/null
   else
-    CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login http://localhost:8080 --first-user-username ana \
+    CODER_FIRST_USER_PASSWORD=$(cat .demo/coder-password) "$coder" login "$url" --first-user-username ana \
       --first-user-email ana@example.com --first-user-full-name Ana --first-user-trial=false
   fi
 fi

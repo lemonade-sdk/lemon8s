@@ -102,7 +102,7 @@ Coder's registry modules that install an agent when the workspace starts need th
 
 **A workspace never connects.** `kubectl -n agents describe pod` shows why. `CreateContainerConfigError`, with `secret "lemon8s-key-<name>" not found` among its events, means the person has no key yet: issue one, as in [Give a person an agent](#give-a-person-an-agent). `ErrImagePull` or `ImagePullBackOff` means the image isn't on the node: run the demo's script again with your distribution. `FailedScheduling`, with `Insufficient cpu` or `Insufficient memory`, means the node has no room left for it: `kubectl describe node` shows what its pods request. `demo.sh` waits 5 minutes for the agent, then shows the pod.
 
-**`demo.sh` stops.** The lines before it say which step failed: fix that, and run the script again, which continues from what's there. `Coder didn't answer at localhost:8080`, or `Another Coder answers at localhost:8080`, means another program holds port 8080.
+**`demo.sh` stops.** The lines before it say which step failed: fix that, and run the script again, which continues from what's there. `Coder didn't answer at http://127.0.0.1:8080`, or `Another Coder answers at http://127.0.0.1:8080`, means another program holds port 8080.
 
 **Claude Code says "SSL certificate verification failed".** The `lemon8s-ca` ConfigMap is missing or holds an old certificate. Copy the certificate into it again, as `demo.sh` does, and restart the workspace.
 
