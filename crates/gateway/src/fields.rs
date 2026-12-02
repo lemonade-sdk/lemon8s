@@ -296,9 +296,10 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             r#"Unexpected role "system": each input message role must be "user" or "assistant"; put system text in the top-level system field"#,
         ));
     }
+    // Read from the array's text, already valid JSON, so a long one isn't built.
     let tools = raw("tools")
-        .and_then(|tools| serde_json::from_str::<Vec<&RawValue>>(tools).ok())
-        .is_some_and(|tools| !tools.is_empty());
+        .and_then(|tools| tools.strip_prefix('['))
+        .is_some_and(|items| !items.trim_start().starts_with(']'));
     Ok(Checked {
         route,
         fields,
@@ -630,7 +631,12 @@ mod tests {
                 true,
             ),
             (r#"{"model": "m", "messages": [], "tools": [ ]}"#, false),
+            (
+                "{\"model\": \"m\", \"messages\": [], \"tools\": [\n\t\r ]}",
+                false,
+            ),
             (r#"{"model": "m", "messages": [], "tools": null}"#, false),
+            (r#"{"model": "m", "messages": [], "tools": {}}"#, false),
             (r#"{"model": "m", "messages": []}"#, false),
         ] {
             assert_eq!(
@@ -639,6 +645,11 @@ mod tests {
                 "{body}"
             );
         }
+        // Nearly the largest body the gateway reads, 16 MiB: 8 million elements, which a list of
+        // their raw values would hold in 128 MiB.
+        let zeros = vec!["0"; ((16 << 20) - 64) / 2].join(",");
+        let body = format!(r#"{{"model": "m", "messages": [], "tools": [{zeros}]}}"#);
+        assert!(check(Route::Messages, body.as_bytes()).unwrap().tools);
     }
 
     #[test]
