@@ -251,7 +251,7 @@ The gateway writes one content-free JSON line per decision to stdout, with OpenT
 
 ## Hosted agents
 
-An agent is a program that calls a model in a loop and acts with tools: it edits files, runs commands, and calls the model again with the results. lemon8s hosts the agent and its sandbox through Coder, an existing Helm chart. Each person gets a workspace: a pod built from a Terraform template, reached from a browser. A workspace runs whatever agent its image carries. Claude Code is the documented and tested example, and agents that speak chat completions, such as Goose and OpenHands' CLI, don't need `/v1/messages`. The the *Host agents with Coder* playbook (planned) playbook installs it, from the values, template, and policies in `deploy/coder/`.
+An agent is a program that calls a model in a loop and acts with tools: it edits files, runs commands, and calls the model again with the results. lemon8s hosts the agent and its sandbox through Coder, an existing Helm chart. Each person gets a workspace: a pod built from a Terraform template, reached from a browser. A workspace runs whatever agent its image carries. Claude Code is the documented example, tested by hand, and agents that speak chat completions, such as Goose and OpenHands' CLI, don't need `/v1/messages`. The the *Host agents with Coder* playbook (planned) playbook installs it, from the values, template, and policies in `deploy/coder/`.
 
 ```mermaid
 flowchart LR
@@ -267,7 +267,7 @@ flowchart LR
 
 ### Coder hosts the agents (planned)
 
-Coder 2.40.0, from its own chart `coder-v2/coder`, hosts arbitrary agents through templates, and the trial hosted Claude Code with no lemon8s code: a template of 160 lines and 100 lines of namespace, RBAC, and NetworkPolicy YAML. CI will run the demo, Claude Code in a workspace through the gateway, on every distribution and on Windows (planned). Coder is actively maintained: its last five releases, from 2026-11-24 to 2026-12-01, were on five release lines, and it publishes security advisories.
+Coder 2.40.0, from its own chart `coder-v2/coder`, hosts arbitrary agents through templates, and the trial hosted Claude Code with no lemon8s code: a template of 160 lines and 100 lines of namespace, RBAC, and NetworkPolicy YAML. CI will run the demo's path on every distribution and on Windows (planned): a check workspace from the same template sends a streamed `/v1/messages` request with one tool, using the person's key, and checks that it can't reach the internet or Lemonade directly. CI doesn't build or run Claude Code itself. Coder is actively maintained: its last five releases, from 2026-11-24 to 2026-12-01, were on five release lines, and it publishes security advisories.
 
 Checked:
 
