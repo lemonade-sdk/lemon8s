@@ -4,7 +4,7 @@
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
 memory evicts; a memory limit alone already sets the request, as Kubernetes defaults it. */}}
 {{- if and .Values.gateway.enabled (not (hasKey $requests "memory")) (not (hasKey $limits "memory")) }}
-{{- $_ := set $requests "memory" (printf "%dMi" (add 512 (mul (len (.Values.engines | default list)) .Values.engineMemoryMiB))) }}
+{{- $_ := set $requests "memory" (printf "%dMi" (add 512 (mul (len (include "l8s.engines" . | fromJsonArray)) .Values.engineMemoryMiB))) }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment

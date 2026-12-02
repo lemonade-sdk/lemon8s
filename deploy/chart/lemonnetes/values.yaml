@@ -19,7 +19,9 @@ models: []
 # The engines people reach through the gateway: each serves one of models, under its own name,
 # to keys of exactly one set of tags, so data of different tags never shares an engine. Each
 # is a full copy of its model in GPU memory, with a fixed context, so size them to fit; the
-# playbook has a budget table.
+# playbook has a budget table. Empty: with the gateway, one engine for each chat model, for keys
+# with no tags, with a ctxSize of 4096; an agent needs more, as the agents playbook says for the
+# GPU demo model, Qwen3.6-35B-A3B.
 #   - name: qwen-finance
 #     model: Qwen3-0.6B
 #     tags: [finance]
@@ -41,13 +43,14 @@ engineMemoryMiB: 1024
 # preempts running pods. 0: none.
 priority: 100000
 
-# The Node Lemonade runs on, from `kubectl get nodes`, where each engine is placed. Required
-# with engines.
+# The Node Lemonade runs on, from `kubectl get nodes`, where each engine is placed. Empty: with
+# the gateway, the cluster's only Node, read at install.
 node: ""
 
 gateway:
   # Serve Lemonade through the gateway: HTTPS, a key per person, and engines by tags of data.
-  enabled: false
+  # false: Lemonade's own Service, reached through a port-forward with Lemonade's key.
+  enabled: true
   # The gateway's image. A released chart pins the one its release published; a chart from the
   # repository needs one built from crates/Dockerfile.
   image: ""
@@ -85,6 +88,7 @@ tls:
   # A kubernetes.io/tls Secret of your own, with tls.crt, tls.key, and ca.crt.
   existingSecret: ""
   # Names and IP addresses apps reach the gateway at, such as the host's, for the certificate.
+  # With neither, the node's InternalIP, read at install.
   dnsNames: []
   ipAddresses: []
 

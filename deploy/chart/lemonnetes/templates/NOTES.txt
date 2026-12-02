@@ -6,13 +6,20 @@ save the certificate apps must trust:
   kubectl -n {{ .Release.Namespace }} get service {{ .Release.Name }}
   kubectl -n {{ .Release.Namespace }} get secret {{ include "l8s.tlsSecret" . }} -o jsonpath='{.data.ca\.crt}' | base64 -d > l8s-ca.pem
 
-Give each person a User with their clearance, then, as a member of l8s:operators, a key:
+Give each person a User with their clearance, then, as a member of l8s:operators, a key, with
+--label for the tags of their data; the chart's default engines serve keys with none:
 
-  l8s -n {{ .Release.Namespace }} session create --user ana --label finance
+  l8s -n {{ .Release.Namespace }} session create --user ana
+{{- if not .Values.models }}
 
-The address apps use must be in tls.ipAddresses or tls.dnsNames, or the certificate won't match
-it. Apps connect with OPENAI_BASE_URL=https://<address>:{{ .Values.service.port }}/v1 and the key
-as OPENAI_API_KEY, trusting l8s-ca.pem for this URL only; the playbook shows how, per app.
+Lemonade runs offline and serves only the models in models. Declare some as the playbook's
+"Declare models" section shows, then upgrade.
+{{- end }}
+
+The address apps use must be in the certificate: {{ if or .Values.tls.ipAddresses .Values.tls.dnsNames }}one in tls.ipAddresses or tls.dnsNames{{ else }}the node's, unless you set
+tls.ipAddresses or tls.dnsNames{{ end }}. Apps connect with OPENAI_BASE_URL=https://<address>:{{ .Values.service.port }}/v1
+and the key as OPENAI_API_KEY, trusting l8s-ca.pem for this URL only; the playbook shows how, per
+app. A model's first request loads it, so it takes longer.
 {{- $source := include "l8s.tlsSource" . }}
 {{- if eq $source "chart" }}
 
@@ -38,5 +45,5 @@ model's name. A model's first request loads it, so it takes longer:
 
 The port-forward ends when the pod restarts, such as after an upgrade, so start it again then.
 {{- end }}
-To change a setting, reach Lemonade from another computer, or troubleshoot, see
+To change a setting, give each person a key, or troubleshoot, see
 https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md

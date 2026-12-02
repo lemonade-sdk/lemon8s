@@ -309,6 +309,7 @@ tests:
               "llamacpp": {
                 "backend": "auto"
               },
+              "max_loaded_models": 1,
               "offline": false
             }
       - equal:
@@ -507,6 +508,7 @@ tests:
               "llamacpp": {
                 "backend": "auto"
               },
+              "max_loaded_models": 1,
               "offline": true
             }
       - equal:

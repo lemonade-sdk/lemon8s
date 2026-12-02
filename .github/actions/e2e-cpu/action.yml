@@ -52,6 +52,8 @@ runs:
             echo "tls: {ipAddresses: [$address]}"
           else
             echo "service: {type: ClusterIP}"
+            # Apps reach it through a port-forward; naming that keeps a namespace admin's install from reading the Node.
+            echo "tls: {dnsNames: [localhost]}"
           fi
         } > "$RUNNER_TEMP/gateway.yaml"
 
@@ -66,7 +68,11 @@ runs:
         kubectl create namespace lemonade
         kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
         values=(-f tests/e2e/models.yaml)
-        [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/gateway.yaml")
+        if [ -z "$UPGRADE_FROM" ] && [ "$GATEWAY" = true ]; then
+          values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/gateway.yaml")
+        else
+          values+=(--set gateway.enabled=false)
+        fi
         # A fixed context keeps memory use the same everywhere: Lemonade's auto-tune reads /proc/meminfo, which ignores a container's memory limit.
         values=(--set devices=null --set backend=cpu --set settings.ctx_size=8192 "${values[@]}")
         if [ "$INSTALL_AS" = namespace-admin ]; then
@@ -83,7 +89,7 @@ runs:
           # Without the gateway, a namespace admin needs only --skip-crds: nothing else is cluster-scoped.
           kubectl create namespace plain
           kubectl -n plain create rolebinding ci-namespace-admin --clusterrole=admin --user=ci-namespace-admin
-          helm install plain "$CHART" --namespace plain --set devices=null --set backend=cpu --skip-crds --kube-as-user ci-namespace-admin
+          helm install plain "$CHART" --namespace plain --set devices=null --set backend=cpu --set gateway.enabled=false --skip-crds --kube-as-user ci-namespace-admin
           helm uninstall plain --namespace plain --kube-as-user ci-namespace-admin --wait
         fi
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m

@@ -65,10 +65,10 @@ jobs:
       - name: Chart
         run: |
           every=deploy/chart/lemonnetes/tests/all-values.yaml
-          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}"
+          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           {
-            helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}"
+            helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
           } > "$RUNNER_TEMP/chart.yaml"
@@ -112,9 +112,9 @@ jobs:
         run: |
           [ "$(helm version --template '{{.Version}}')" = v3.22.1 ]
           every=deploy/chart/lemonnetes/tests/all-values.yaml
-          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}"
+          helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false
           helm lint --strict deploy/chart/lemonnetes -f "$every"
-          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" >/dev/null
+          helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false >/dev/null
           helm template lemonade deploy/chart/lemonnetes -f "$every" >/dev/null
 
   rust:
@@ -290,13 +290,13 @@ jobs:
 
       - name: Upgrade again, then uninstall and install again, keeping the models' volume
         run: |
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.enabled=false
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
           kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=5m
           kubectl -n lemonade get pvc lemonade-models
-          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
 

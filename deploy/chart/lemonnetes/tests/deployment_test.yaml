@@ -52,7 +52,7 @@ tests:
       deviceGroups: null
     asserts:
       - notExists:
-          path: spec.template.spec.containers[0].resources
+          path: spec.template.spec.containers[0].resources.limits
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
@@ -100,7 +100,7 @@ tests:
       backend: cpu
     asserts:
       - notExists:
-          path: spec.template.spec.containers[0].resources
+          path: spec.template.spec.containers[0].resources.limits
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
 
@@ -336,6 +336,7 @@ tests:
     template: deployment.yaml
     set:
       devices: null
+      gateway.enabled: false
     asserts:
       - notExists:
           path: spec.template.spec.containers[0].resources

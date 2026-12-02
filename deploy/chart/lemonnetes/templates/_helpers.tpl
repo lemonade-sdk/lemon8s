@@ -18,6 +18,33 @@
 {{- toJson $models }}
 {{- end }}
 
+{{- /* The engines in values, as JSON. With the gateway and none set, one for each model that serves
+chat, for the public label, at a context that fits a 4B model's four slots in a few GiB. */}}
+{{- define "l8s.engines" -}}
+{{- $engines := .Values.engines | default list }}
+{{- if and .Values.gateway.enabled (not $engines) }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- $labels := .labels | default list }}
+{{- if eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
+{{- $engines = append $engines (dict "name" (regexReplaceAll "[^a-z0-9]+" (lower .name) "-" | trunc 40 | trimAll "-") "model" .name "tags" list "ctxSize" 4096) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- toJson $engines }}
+{{- end }}
+
+{{- /* The Node Lemonade runs on: node, or with the gateway, the cluster's only Node. */}}
+{{- define "l8s.node" -}}
+{{- if .Values.node }}
+{{- .Values.node }}
+{{- else if .Values.gateway.enabled }}
+{{- $nodes := (lookup "v1" "Node" "" "").items | default list }}
+{{- if eq (len $nodes) 1 }}
+{{- (first $nodes).metadata.name }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- define "l8s.selectorLabels" -}}
 app.kubernetes.io/name: l8s
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -83,7 +110,7 @@ tolerations:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- $affinity := deepCopy (.Values.affinity | default dict) }}
-{{- with .Values.node }}
+{{- with include "l8s.node" . }}
 {{- /* By the Node's name, not a label: each of the affinity's own terms must also hold. */}}
 {{- $pin := dict "key" "metadata.name" "operator" "In" "values" (list .) }}
 {{- $nodeAffinity := $affinity.nodeAffinity | default dict }}
@@ -244,7 +271,7 @@ otherwise every tag its engines serve. */}}
 {{- end }}
 {{- end }}
 {{- if not $explicit }}
-{{- range $root.Values.engines }}
+{{- range include "l8s.engines" $root | fromJsonArray }}
 {{- if eq .model $name }}
 {{- $approved = concat $approved .tags }}
 {{- end }}
@@ -260,7 +287,7 @@ makes a new engine, and data of one label never reaches an engine that held anot
 {{- $engine := index . 1 }}
 {{- $model := include "l8s.modelObject" (list $root $engine.model) }}
 {{- $label := list ($engine.tags | default list | uniq | sortAlpha) (include "l8s.approvedFor" (list $root $engine.model) | fromJsonArray) | toJson }}
-{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" $root.Values.node $model $label) | trunc 8) }}
+{{- printf "%s-%s-%s" $root.Release.Name $engine.name (sha256sum (printf "%s/%s/%s" (include "l8s.node" $root) $model $label) | trunc 8) }}
 {{- end }}
 
 {{- define "l8s.tlsSource" -}}
@@ -304,8 +331,9 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- $defaults := mergeOverwrite (deepCopy (.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .Values.backend)) }}
-{{- if and .Values.engines (not (hasKey (.Values.settings | default dict) "max_loaded_models")) }}
-{{- $_ := set $defaults "max_loaded_models" (len .Values.engines) }}
+{{- $declaredEngines := include "l8s.engines" . | fromJsonArray }}
+{{- if and $declaredEngines (not (hasKey (.Values.settings | default dict) "max_loaded_models")) }}
+{{- $_ := set $defaults "max_loaded_models" (len $declaredEngines) }}
 {{- end }}
 {{- $declared := include "l8s.models" . | fromJsonArray }}
 {{- $names := dict }}
@@ -318,7 +346,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- $_ := set $models .name . }}
 {{- end }}
 {{- $engines := dict }}
-{{- range .Values.engines }}
+{{- range $declaredEngines }}
 {{- if hasKey $engines .name }}
 {{- fail (printf "engines lists %s twice" .name) }}
 {{- end }}
@@ -357,7 +385,7 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- range $i, $engine := .Values.engines }}
+{{- range $i, $engine := $declaredEngines }}
 {{- $model := index $models $engine.model }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
