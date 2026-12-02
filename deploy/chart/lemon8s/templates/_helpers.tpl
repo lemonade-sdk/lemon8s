@@ -165,6 +165,25 @@ namespace's kubernetes EndpointSlice. */}}
   mountPath: /tmp
 {{- end }}
 
+{{- /* Lemonade's pod reads the engine builds, the model files, and the models the download Job recorded,
+which only the Job writes, so an engine it runs can't change what the next Job runs or deletes, or
+what the next start loads. */}}
+{{- define "lemon8s.servingVolumeMounts" -}}
+{{ include "lemon8s.volumeMounts" . }}
+- name: data
+  mountPath: /var/lib/lemonade/.cache/lemonade/bin
+  subPath: .cache/lemonade/bin
+  readOnly: true
+- name: data
+  mountPath: /var/lib/lemonade/.cache/huggingface/hub
+  subPath: .cache/huggingface/hub
+  readOnly: true
+- name: data
+  mountPath: /var/lib/lemonade/lemon8s
+  subPath: lemon8s
+  readOnly: true
+{{- end }}
+
 {{- define "lemon8s.gatewaySelectorLabels" -}}
 app.kubernetes.io/name: lemon8s
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -379,7 +398,7 @@ while read -r id role pins; do
   }
   cd "$root"
   sha256sum --strict --quiet -c "/etc/lemonade/$pins" || {
-    echo "lemon8s: $id differs from its pins. Check them; to download it again, remove it from models, upgrade, run kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }} -- lemonade delete $id, and add it back."
+    echo "lemon8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
     exit 2
   }
 done < /etc/lemonade/models.txt

@@ -13,8 +13,11 @@ metadata:
   labels:
     {{- include "lemon8s.labels" . | nindent 4 }}
 spec:
-  {{- /* Helm leaves the count to the Jobs that stop and start Lemonade around a download; a first install starts it after its download. */}}
-  {{- if and .Release.IsInstall .Values.models }}
+  {{- /* With models, Helm leaves the count to the Jobs that stop and start Lemonade around a download, and a first install
+  starts it after its download. Without models, no Job starts it again, even after a failed download, so Helm does. */}}
+  {{- if not .Values.models }}
+  replicas: 1
+  {{- else if .Release.IsInstall }}
   replicas: 0
   {{- end }}
   strategy:
@@ -67,11 +70,7 @@ spec:
           securityContext:
             {{- include "lemon8s.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            - name: data
-              mountPath: /var/lib/lemonade
-            - name: defaults
-              mountPath: /etc/lemonade
-              readOnly: true
+            {{- include "lemon8s.servingVolumeMounts" . | nindent 12 }}
       {{- end }}
       containers:
         - name: lemonade
@@ -124,7 +123,7 @@ spec:
             {{- end }}
           {{- end }}
           volumeMounts:
-            {{- include "lemon8s.volumeMounts" . | nindent 12 }}
+            {{- include "lemon8s.servingVolumeMounts" . | nindent 12 }}
       volumes:
         - name: data
           persistentVolumeClaim:

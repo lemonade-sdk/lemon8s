@@ -98,10 +98,38 @@ spec:
             - |
               set -eu
               rm -f /var/lib/lemonade/lemon8s-download
-              {{- include "lemon8s.offline" . | nindent 14 }}
+              {{- /* Settings saved through Lemonade's pod, which can write them, stay out of this Job, which reaches the internet. */}}
+              config=$HOME/.config/lemonade/config.json
+              [ ! -e "$config" ] || mv "$config" "$config.serving"
+              trap '[ ! -e "$config.serving" ] || mv "$config.serving" "$config"' EXIT
+              trap 'exit 1' TERM INT
               lemond --host 127.0.0.1 --port 13305 --no-broadcast &
               curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
                 { echo "lemon8s: Lemonade didn't start"; exit 1; }
+              {{- /* Before the imports: importing an flm model runs FastFlowLM's own download, from its build. */}}
+              for build in {{ $builds | uniq | sortAlpha | join " " }}; do
+                recipe=${build%%:*}
+                backend=${build#*:}
+                [ -n "$backend" ] || backend=$(curl -sf http://127.0.0.1:13305/api/v1/system-info |
+                  RECIPE=$recipe perl -MJSON::PP -0777 -ne 'print decode_json($_)->{recipes}{$ENV{RECIPE}}{default_backend} // ""')
+                lemonade backends install "$recipe:$backend" || {
+                  echo "lemon8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}"
+                  exit 1
+                }
+              done
+              {{- /* Only this Job can delete from the volume, so it deletes the models and engines it recorded at its last success that values no longer declare. */}}
+              declared=$(cat /etc/lemonade/model-*.json /etc/lemonade/engine-*.json 2>/dev/null | sed -n 's/.*"model_name": "\(.*\)".*/\1/p')
+              [ ! -e /var/lib/lemonade/lemon8s/models ] || while read -r id; do
+                printf '%s\n' "$declared" | grep -qxF "$id" || lemonade delete "$id" ||
+                  echo "lemon8s: $id stays on the volume, for the reason Lemonade gives above"
+              done < /var/lib/lemonade/lemon8s/models
+              {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin goes here instead, and the import downloads it again. */}}
+              while read -r id role pins; do
+                listed=$(curl -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+                  grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+                root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
+                [ -z "$root" ] || (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p' | while read -r file; do rm -f "$file"; done)
+              done < /etc/lemonade/models.txt
               for model in /etc/lemonade/model-*.json; do
                 lemonade import "$model" || {
                   echo "lemon8s: $(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model") didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
@@ -116,16 +144,9 @@ spec:
                   exit 1
                 }
               done
-              for build in {{ $builds | uniq | sortAlpha | join " " }}; do
-                recipe=${build%%:*}
-                backend=${build#*:}
-                [ -n "$backend" ] || backend=$(curl -sf http://127.0.0.1:13305/api/v1/system-info |
-                  RECIPE=$recipe perl -MJSON::PP -0777 -ne 'print decode_json($_)->{recipes}{$ENV{RECIPE}}{default_backend} // ""')
-                lemonade backends install "$recipe:$backend" || {
-                  echo "lemon8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}"
-                  exit 1
-                }
-              done
+              mkdir -p /var/lib/lemonade/lemon8s
+              printf '%s\n' "$declared" > /var/lib/lemonade/lemon8s/models.new
+              mv /var/lib/lemonade/lemon8s/models.new /var/lib/lemonade/lemon8s/models
               echo {{ .Release.Revision }} > /var/lib/lemonade/lemon8s-download
           env:
             - name: HOME
