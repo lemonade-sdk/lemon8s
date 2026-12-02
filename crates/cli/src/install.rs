@@ -261,7 +261,7 @@ fn chart_steps(
         }
         set("backend", json!("auto"));
     } else {
-        set("devices", serde_json::Value::Null);
+        set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
     steps.push(Step::Helm(helm(
