@@ -808,14 +808,7 @@ impl Control {
     /// How many `User`s the cache holds, for the gateway's metrics, or `None` while the caches
     /// can't be decided from: export nothing then, so a restart doesn't read as a drop.
     /// Revocation is deletion, so a sharp drop is what a wrong namespace or a mistaken delete
-    /// looks like. As `l8s_users`, a Prometheus rule catches it, even across restarts:
-    ///
-    /// ```yaml
-    /// - alert: L8sMassRevocation
-    ///   expr: max_over_time(l8s_users[10m]) - l8s_users > l8s_users
-    ///   annotations:
-    ///     summary: More users were deleted within 10 minutes than remain.
-    /// ```
+    /// looks like; the chart's `L8sUsersDropped` alert watches `l8s_users` for one.
     pub fn users(&self) -> Option<usize> {
         self.current().ok().map(|()| self.inner.stores.users.len())
     }

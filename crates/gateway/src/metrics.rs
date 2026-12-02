@@ -47,6 +47,9 @@ pub struct Metrics {
     tokens: Family<Tokens, Counter>,
     first_token: Family<Client, Histogram, fn() -> Histogram>,
     engine_requests: Family<Engine, Gauge>,
+    /// Control's counts, with no labels, and none while control can't decide.
+    users: Family<[(&'static str, &'static str); 0], Gauge>,
+    sessions: Family<[(&'static str, &'static str); 0], Gauge>,
 }
 
 impl Default for Metrics {
@@ -56,7 +59,16 @@ impl Default for Metrics {
         let first_token: Family<Client, Histogram, fn() -> Histogram> =
             Family::new_with_constructor(|| Histogram::new(FIRST_TOKEN_BUCKETS));
         let engine_requests = Family::<Engine, Gauge>::default();
-        let mut registry = Registry::with_prefix("l8s_gateway");
+        let users = Family::default();
+        let sessions = Family::default();
+        let mut root = Registry::default();
+        root.register("l8s_users", "Users control knows", users.clone());
+        root.register(
+            "l8s_sessions",
+            "Sessions control knows, open or not yet ended",
+            sessions.clone(),
+        );
+        let registry = root.sub_registry_with_prefix("l8s_gateway");
         registry.register(
             "requests",
             "Requests by route, the tags of their key, and how they ended: ok, cut, engine_error, or the refusal's code",
@@ -79,11 +91,13 @@ impl Default for Metrics {
             engine_requests.clone(),
         );
         Self {
-            registry,
+            registry: root,
             requests,
             tokens,
             first_token,
             engine_requests,
+            users,
+            sessions,
         }
     }
 }
@@ -119,9 +133,23 @@ impl Metrics {
             .observe(after.as_secs_f64());
     }
 
-    /// The metrics as Prometheus reads them, with each engine's requests as `engines` counts them:
-    /// its name, those running, and those waiting.
-    pub fn encode<'a>(&self, engines: impl IntoIterator<Item = (&'a str, usize, usize)>) -> String {
+    /// The metrics as Prometheus reads them, with each engine's requests as `engines` counts them,
+    /// its name, those running, and those waiting, and control's `users` and `sessions`.
+    pub fn encode<'a>(
+        &self,
+        engines: impl IntoIterator<Item = (&'a str, usize, usize)>,
+        users: Option<usize>,
+        sessions: Option<usize>,
+    ) -> String {
+        for (family, count) in [(&self.users, users), (&self.sessions, sessions)] {
+            if let Some(count) = count {
+                family
+                    .get_or_create(&[])
+                    .set(i64::try_from(count).unwrap_or(i64::MAX));
+            } else {
+                family.clear();
+            }
+        }
         for (engine, running, waiting) in engines {
             for (state, count) in [("running", running), ("waiting", waiting)] {
                 self.engine_requests

@@ -220,6 +220,8 @@ impl Gateway {
             engines
                 .iter()
                 .map(|(engine, running, waiting)| (engine.as_str(), *running, *waiting)),
+            self.control.users(),
+            self.control.sessions(),
         );
         full(
             StatusCode::OK,
@@ -932,6 +934,26 @@ mod tests {
         (control, sessions_writer)
     }
 
+    /// Control before its watches have listed anything, so it can't decide.
+    fn unlisted() -> Control {
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        Control::new(
+            Stores {
+                users: reflector::store().0,
+                sessions: reflector::store().0,
+                models: reflector::store().0,
+                deployments: reflector::store().0,
+                nodes: reflector::store().0,
+                endpoint_slices: reflector::store().0,
+            },
+            kube::Api::namespaced(client, NAMESPACE),
+            NAMESPACE,
+            DEFAULT_MAX_SESSION_LIFETIME,
+        )
+    }
+
     fn objects() -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
         let ana = User {
             metadata: meta("ana"),
@@ -1368,6 +1390,8 @@ mod tests {
             r#"l8s_gateway_first_token_seconds_count{kind="agent"} 1"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+            "l8s_users 1",
+            "l8s_sessions 1",
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
         }
@@ -1401,6 +1425,31 @@ mod tests {
         ] {
             let request = request.body(Empty::<Bytes>::new()).unwrap();
             assert_eq!(gateway.metrics(&request).status(), status, "{request:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide() {
+        for (control, users) in [(unlisted(), false), (control().0, true)] {
+            let gateway = Gateway::new(
+                control,
+                "lemonade-key".to_owned(),
+                Box::new(|_| String::new()),
+                ROOMY,
+                IDLE,
+                PARALLEL,
+            );
+            let response = gateway.metrics(
+                &Request::get("/metrics")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            for sample in ["l8s_users 1", "l8s_sessions 1"] {
+                assert_eq!(text.lines().any(|line| line == sample), users, "{text}");
+            }
+            assert_eq!(text.contains("l8s_users "), users, "{text}");
         }
     }
 
@@ -1450,24 +1499,8 @@ mod tests {
 
     #[tokio::test]
     async fn liveness_is_the_health_ports_alone_while_readiness_needs_control_current() {
-        let client =
-            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
-                .unwrap();
-        let unlisted = Control::new(
-            Stores {
-                users: reflector::store().0,
-                sessions: reflector::store().0,
-                models: reflector::store().0,
-                deployments: reflector::store().0,
-                nodes: reflector::store().0,
-                endpoint_slices: reflector::store().0,
-            },
-            kube::Api::namespaced(client, NAMESPACE),
-            NAMESPACE,
-            DEFAULT_MAX_SESSION_LIFETIME,
-        );
         for (control, ready) in [
-            (unlisted, StatusCode::SERVICE_UNAVAILABLE),
+            (unlisted(), StatusCode::SERVICE_UNAVAILABLE),
             (control().0, StatusCode::OK),
         ] {
             let gateway = Arc::new(Gateway::new(

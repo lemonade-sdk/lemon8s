@@ -33,4 +33,13 @@ spec:
       {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
   podMetricsEndpoints:
     - port: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+spec:
+  {{- .Files.Get "files/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
 {{- end }}

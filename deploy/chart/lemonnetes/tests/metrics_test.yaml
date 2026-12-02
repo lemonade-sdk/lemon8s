@@ -92,9 +92,10 @@ tests:
       metrics.gatewayPodMonitor: true
       metrics.podMonitor.labels:
         release: kube-prometheus-stack
+    documentIndex: 0
     asserts:
       - hasDocuments:
-          count: 1
+          count: 2
       - isKind:
           of: PodMonitor
       - equal:
@@ -113,6 +114,29 @@ tests:
           path: spec.podMetricsEndpoints
           value:
             - port: metrics
+
+  - it: alerts, with the monitor, when more than half of the Users go within an hour
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+      metrics.podMonitor.labels:
+        release: kube-prometheus-stack
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: PrometheusRule
+      - isAPIVersion:
+          of: monitoring.coreos.com/v1
+      - equal:
+          path: metadata.labels.release
+          value: kube-prometheus-stack
+      - equal:
+          path: spec.groups[0].rules[0].alert
+          value: L8sUsersDropped
+      - equal:
+          path: spec.groups[0].rules[0].expr
+          value: max by (namespace) (max_over_time(l8s_users[1h])) - max by (namespace) (l8s_users) > max by (namespace) (l8s_users)
 
   - it: refuses the gateway's PodMonitor without Prometheus's namespace, which its NetworkPolicy admits
     set:
