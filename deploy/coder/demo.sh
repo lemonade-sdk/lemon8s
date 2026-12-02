@@ -160,12 +160,28 @@ fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" --yes
 
-echo "== ana's workspace, demo, and its agent's answer through the gateway"
+echo "== ana's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then
   "$coder" update demo --yes
 else
   "$coder" create --template claude-code demo --yes
 fi
+
+echo "== Waiting up to 5 minutes for demo's agent to connect to Coder"
+agent=
+for _ in $(seq 60); do
+  agent=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .latest_build.resources[].agents[]?.status')
+  [ "$agent" = connected ] && break
+  sleep 5
+done
+if [ "$agent" != connected ]; then
+  id=$("$coder" list -o json | jq -b -r '.[] | select(.name == "demo") | .id')
+  kubectl -n agents describe pod -l "app.kubernetes.io/instance=coder-$id" >&2
+  echo "demo's agent didn't connect to Coder in 5 minutes, and Coder says it's ${agent:-missing}; its pod, above, says why" >&2
+  exit 1
+fi
+
+echo "== demo's agent's answer through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
 lemonade=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[0].status.podIP}')
 gateway=$("$coder" ssh demo -- "curl -s -m 5 --cacert /etc/lemon8s/ca.crt -o /dev/null -w '%{http_code}' https://lemonade.lemonade.svc:13308/readyz || true")
