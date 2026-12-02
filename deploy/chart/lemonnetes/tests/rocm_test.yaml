@@ -194,6 +194,10 @@ tests:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: "but host host-c's family in values is gfx1100"
+      - equal:
+          path: spec.template.spec.initContainers[0].resources.limits
+          value:
+            amd.com/gpu: 1
 
   - it: checks no family on a host that isn't ROCm
     template: deployment.yaml

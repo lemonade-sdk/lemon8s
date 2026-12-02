@@ -130,6 +130,12 @@ spec:
               value: /etc/lemonade/defaults.json
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- /* The same devices as Lemonade's container, which the kubelet hands on to it, so the check sees its GPU. */}}
+          {{- if and (eq $lemonade.backend "rocm") $lemonade.devices }}
+          resources:
+            limits:
+              {{- toYaml $lemonade.devices | nindent 14 }}
+          {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             {{- include "l8s.imageMounts" (list $repos $lemonade.backend) | nindent 12 }}
