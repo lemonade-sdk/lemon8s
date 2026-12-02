@@ -66,7 +66,7 @@ These steps use K3s on Linux with an AMD GPU, and need `curl`, `git`, Helm, Dock
    metadata: {name: ana}
    spec: {clearance: []}
    USER
-   (umask 077 && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json)
+   install -m 600 /dev/null operator.json && kubectl config view --raw -o json | jq --arg me "$(whoami)" '.users[].user += {"as": $me, "as-groups": ["l8s:operators"]}' > operator.json
    export OPENAI_API_KEY=$(KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana)
    ```
 

@@ -26,7 +26,12 @@ chat, for the public label, at a context that fits a 4B model's four slots in a 
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
 {{- if eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels) }}
-{{- $engines = append $engines (dict "name" (regexReplaceAll "[^a-z0-9]+" (lower .name) "-" | trunc 40 | trimAll "-") "model" .name "tags" list "ctxSize" 4096) }}
+{{- $name := regexReplaceAll "[^a-z0-9]+" (lower .name) "-" | trimAll "-" }}
+{{- /* A name changed to fit takes a hash of the model's, so two models never get the same engine name. */}}
+{{- if or (ne $name .name) (gt (len $name) 40) }}
+{{- $name = printf "%s-%s" ($name | trunc 33 | trimSuffix "-") (sha256sum .name | trunc 6) }}
+{{- end }}
+{{- $engines = append $engines (dict "name" $name "model" .name "tags" list "ctxSize" 4096) }}
 {{- end }}
 {{- end }}
 {{- end }}
