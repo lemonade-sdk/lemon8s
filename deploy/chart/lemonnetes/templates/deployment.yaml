@@ -227,7 +227,7 @@ spec:
         {{- end }}
         - name: build
           image:
-            reference: {{ printf "%s/%s" .Values.registry.address (get $images.builds $lemonade.backend) }}
+            reference: {{ printf "%s/%s" .Values.registry.address (get $images.builds $lemonade.build).path }}
             pullPolicy: IfNotPresent
         {{- else }}
         - name: data

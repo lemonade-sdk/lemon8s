@@ -13,7 +13,9 @@
 {{- if .Values.hosts }}
 {{- $builds = list }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- if ne .backend "rocm" }}
 {{- $builds = append $builds (printf "llamacpp:%s" .backend) }}
+{{- end }}
 {{- end }}
 {{- end }}
 apiVersion: v1
@@ -36,8 +38,13 @@ data:
   {{- $list = append $list (printf "model %s %s image-%d.sha256\n" $image.path $image.dir $k) }}
   {{- $_ := set $files (printf "image-%d.sha256" $k) $image.pins }}
   {{- end }}
-  {{- range $backend, $path := $images.builds }}
-  {{- $list = append $list (printf "build %s %s\n" $path $backend) }}
+  {{- range $build, $image := $images.builds }}
+  {{- $line := printf "build %s %s\n" $image.path (join "," $image.dirs) }}
+  {{- if hasPrefix "rocm-" $build }}
+  {{- $_ := set $files (printf "build-%s.txt" $build) $line }}
+  {{- else }}
+  {{- $list = append $list $line }}
+  {{- end }}
   {{- end }}
   {{- $_ := set $files "images.txt" (join "" $list) }}
   {{- end }}
@@ -190,7 +197,7 @@ spec:
               mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
               echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
               {{- if .Values.hosts }}
-              {{- include "l8s.pack" . | nindent 14 }}
+              {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
               {{- end }}
           env:
             - name: HOME
@@ -219,49 +226,7 @@ spec:
             {{- end }}
       {{- if .Values.hosts }}
       containers:
-        - name: push
-          image: {{ .Values.registry.orasImage }}
-          command:
-            - sh
-            - -c
-            - |
-              set -eu
-              for image in /pack/*/; do
-                [ -e "$image/ref" ] || continue
-                cd "$image"
-                ref=l8s-registry.{{ .Release.Namespace }}.svc:5000/$(cat ref)
-                set --
-                layer=0
-                while [ -e "$layer.tar" ]; do
-                  set -- "$@" "$layer.tar:application/vnd.oci.image.layer.v1.tar"
-                  layer=$((layer + 1))
-                done
-                {{- /* The created time is fixed, so a pack pushed twice keeps its digest. */}}
-                oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin \
-                  --annotation org.opencontainers.image.created=1970-01-01T00:00:00Z \
-                  --config config.json:application/vnd.oci.image.config.v1+json "$ref" "$@" \
-                  < /etc/l8s-registry-push/password ||
-                  { echo "l8s: $ref didn't reach the registry, for the reason ORAS gives above"; exit 1; }
-                cd /
-                rm -rf "$image"
-              done
-          env:
-            - name: HOME
-              value: /tmp
-          securityContext:
-            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          volumeMounts:
-            - name: data
-              mountPath: /pack
-              subPath: l8s/pack
-            - name: registry-ca
-              mountPath: /etc/l8s-registry
-              readOnly: true
-            - name: registry-push
-              mountPath: /etc/l8s-registry-push
-              readOnly: true
-            - name: tmp
-              mountPath: /tmp
+        {{- include "l8s.pushContainer" . | nindent 8 }}
       {{- end }}
       volumes:
         - name: data

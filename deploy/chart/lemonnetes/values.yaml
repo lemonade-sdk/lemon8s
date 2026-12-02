@@ -52,10 +52,13 @@ node: ""
 
 # Several hosts in one cluster, each with a Lemonade of its own for the engines that name it. The
 # download Job packs each model and llama.cpp build as an image in the registry, and each host
-# mounts them read-only, pulling from other hosts first. Needs Kubernetes 1.36 or later, the
+# mounts them read-only, pulling from other hosts first. A ROCm build holds a runtime for one GPU
+# family, so a Job builds it on the first host of that family, stopping only that host's
+# Lemonade, whenever no host of the family runs it yet. Needs Kubernetes 1.36 or later, the
 # gateway, and llamacpp models only. Empty: one host, on node, with models on its volume.
 #   - node: workstation-1
-#     backend: vulkan        # or cpu; the top-level backend by default
+#     backend: vulkan        # cpu, or rocm with the GPU's family, such as gfx1100; the
+#                            # top-level backend by default
 #     devices:
 #       amd.com/gpu: 1
 #     deviceGroups: [992]    # the host's render group

@@ -138,8 +138,8 @@ tests:
           value: |
             model l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597 models--ggml-org--gemma-3-4b-it-GGUF image-0.sha256
             model l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a models--unsloth--Qwen3-0.6B-GGUF image-1.sha256
-            build l8s/builds/llamacpp/cpu:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 cpu
-            build l8s/builds/llamacpp/vulkan:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 vulkan
+            build l8s/builds/llamacpp/cpu:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 llamacpp/cpu
+            build l8s/builds/llamacpp/vulkan:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 llamacpp/vulkan
       - equal:
           path: data["image-0.sha256"]
           value: |

@@ -132,7 +132,11 @@
             "minLength": 1
           },
           "backend": {
-            "enum": ["vulkan", "cpu"]
+            "enum": ["vulkan", "cpu", "rocm"]
+          },
+          "family": {
+            "type": "string",
+            "pattern": "^gfx[0-9a-f]+$"
           },
           "devices": {
             "type": ["object", "null"],

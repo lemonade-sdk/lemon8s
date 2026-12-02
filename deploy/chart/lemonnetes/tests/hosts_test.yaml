@@ -173,8 +173,8 @@ tests:
           path: spec.template.spec.containers[0].volumeMounts
           content:
             name: build
-            mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp/vulkan
-            subPath: vulkan
+            mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp
+            subPath: llamacpp
             readOnly: true
       - contains:
           path: spec.template.spec.volumes
@@ -217,7 +217,7 @@ tests:
           value: Role
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: for deployment in lemonade-host-a lemonade-host-b; do
+          pattern: for target in lemonade-host-a:host-a lemonade-host-b:host-b; do
         documentSelector:
           path: metadata.name
           value: lemonade-start

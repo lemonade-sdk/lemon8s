@@ -86,7 +86,7 @@ The chart supports Kubernetes 1.35 to 1.37, and should run on any distribution w
 
 Several hosts form one K3s cluster behind one gateway. Each host runs a Lemonade of its own, for the engines that name it, and mounts its models and its llama.cpp build read-only from a registry, [zot](https://zotregistry.dev), on the server. The download Job, on the server, downloads each model once, checks it against its pins, packs it as an image, and pushes it to zot. Hosts pull from each other first, through K3s's embedded registry, then from zot, and each host's Lemonade checks every file against its pin again before it starts.
 
-This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI tests v1.37.2. Hosts serve `llamacpp` models, each host with the `vulkan` or `cpu` backend, whose builds the download Job installs on the server without the hosts' GPUs. A Windows host can't join with a GPU, since WSL2 gives pods none. Between the hosts, open TCP ports 6443 (the API server), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included).
+This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI tests v1.37.2. Hosts serve `llamacpp` models, each host with the `vulkan`, `cpu`, or `rocm` backend. The download Job installs Vulkan and CPU builds on the server, without the hosts' GPUs. Lemonade installs a ROCm build only where it sees the GPU, and the build holds ROCm's runtime for one GPU family, so each `rocm` host also names its GPU's family, such as `gfx1100` for a Radeon Pro W7900, and a Job builds it on the first host of each family. That Job stops only that host's Lemonade, and only when no host of the family runs the build for this Lemonade version yet, so about once per upgrade; it needs about 26 GB of the host's disk while it runs, for TheRock's runtime unpacked and packed, and if the family in values is wrong, it stops and names the one Lemonade sees. A Windows host can't join with a GPU, since WSL2 gives pods none. Between the hosts, open TCP ports 6443 (the API server), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included).
 
 1. On a computer of your own, make the registry's CA and certificate, for the server's name, which every host resolves, or its address. Keep `ca.key` there, off the cluster: only you need it, to sign the next certificate before this one expires in 825 days.
 
@@ -153,7 +153,8 @@ This needs K3s v1.36.2 or later, since hosts mount models as image volumes; CI t
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]
      - node: workstation-2
-       backend: vulkan
+       backend: rocm
+       family: gfx1100
        devices: {amd.com/gpu: 1}
        deviceGroups: [993]
    models: [Qwen3-4B-Instruct-2507]

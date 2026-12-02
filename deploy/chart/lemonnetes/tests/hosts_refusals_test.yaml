@@ -48,16 +48,15 @@ tests:
       - failedTemplate:
           errorPattern: hosts lists host-a twice
 
-  - it: refuses a backend whose build needs the host's devices to install
-    template: deployment.yaml
+  - it: refuses a backend hosts don't take
     set:
-      backend: rocm
+      backend: cuda
       hosts:
         - {node: host-a, devices: null}
         - {node: host-b, devices: null}
     asserts:
       - failedTemplate:
-          errorPattern: "host host-a's backend is rocm: hosts take vulkan or cpu"
+          errorPattern: "host host-a's backend is cuda: hosts take vulkan, cpu, or rocm"
 
   - it: refuses a model that sets its own llama.cpp backend
     template: deployment.yaml
@@ -141,3 +140,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "with hosts, set zot.enabled=true"
+
+  - it: refuses a ROCm host without its GPU's family
+    set:
+      hosts:
+        - {node: host-a, backend: rocm, devices: null}
+        - {node: host-b, devices: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: "set host host-a's family to its GPU's"
+
+  - it: refuses a family on a host that isn't ROCm
+    set:
+      hosts:
+        - {node: host-a, family: gfx1100, devices: null}
+        - {node: host-b, devices: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host host-a sets family, which only a rocm host takes"

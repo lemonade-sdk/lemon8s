@@ -177,8 +177,14 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- fail (printf "set host %s's deviceGroups to the groups that may open its devices, such as its render group from getent group render | cut -d: -f3, or [] if they need none" .node) }}
 {{- end }}
 {{- $backend := .backend | default $.Values.backend }}
-{{- if not (has $backend (list "vulkan" "cpu")) }}
-{{- fail (printf "host %s's backend is %s: hosts take vulkan or cpu, whose builds the download Job installs without the host's devices" .node $backend) }}
+{{- if not (has $backend (list "vulkan" "cpu" "rocm")) }}
+{{- fail (printf "host %s's backend is %s: hosts take vulkan, cpu, or rocm" .node $backend) }}
+{{- end }}
+{{- $build := $backend }}
+{{- if eq $backend "rocm" }}
+{{- $build = printf "rocm-%s" (required (printf "set host %s's family to its GPU's, such as gfx1100 or gfx1151, since a ROCm build holds a runtime for one family" .node) .family) }}
+{{- else if .family }}
+{{- fail (printf "host %s sets family, which only a rocm host takes" .node) }}
 {{- end }}
 {{- $on := list }}
 {{- range $engines }}
@@ -186,7 +192,7 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $on = append $on . }}
 {{- end }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "engines" $on) }}
+{{- $lemonades = append $lemonades (dict "name" (printf "%s-%s" $.Release.Name $suffix) "node" .node "host" $suffix "service" $service "config" (printf "%s-%s-defaults" $.Release.Name $suffix) "devices" $devices "deviceGroups" (ternary (list) .deviceGroups (not $devices)) "backend" $backend "build" $build "engines" $on) }}
 {{- end }}
 {{- end }}
 {{- toJson $lemonades }}
@@ -579,9 +585,9 @@ tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's i
 {{- $_ := set $models $repo (dict "path" $path "ref" (printf "%s/%s" $.Values.registry.address $path) "dir" (printf "models--%s" (replace "/" "--" $repo)) "pins" (join "" $pins)) }}
 {{- end }}
 {{- $builds := dict }}
-{{- range $.Values.hosts }}
-{{- $backend := .backend | default $.Values.backend }}
-{{- $_ := set $builds $backend (printf "l8s/builds/llamacpp/%s:%s" $backend (sha256sum $.Values.image)) }}
+{{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- $dirs := ternary (list "llamacpp" "therock") (list (printf "llamacpp/%s" .backend)) (eq .backend "rocm") }}
+{{- $_ := set $builds .build (dict "path" (printf "l8s/builds/llamacpp/%s:%s" .build (sha256sum $.Values.image)) "dirs" $dirs) }}
 {{- end }}
 {{- toJson (dict "models" $models "builds" $builds) }}
 {{- end }}
@@ -596,15 +602,23 @@ tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's i
   readOnly: true
 {{- end }}
 - name: build
-  mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp/{{ index . 1 }}
-  subPath: {{ index . 1 }}
+  mountPath: /var/lib/lemonade/.cache/lemonade/bin/llamacpp
+  subPath: llamacpp
   readOnly: true
+{{- if eq (index . 1) "rocm" }}
+- name: build
+  mountPath: /var/lib/lemonade/.cache/lemonade/bin/therock
+  subPath: therock
+  readOnly: true
+{{- end }}
 {{- end }}
 
 {{- /* With hosts, the download Job packs each image the registry lacks, for its push container:
 each pinned file as one uncompressed layer at the cache's layout, and each build as one, with
 fixed names, times, and owners, so the same files always make the same image. */}}
 {{- define "l8s.pack" -}}
+{{- $list := index . 1 }}
+{{- with index . 0 }}
 registry=https://l8s-registry.{{ .Release.Namespace }}.svc:5000
 pack=/var/lib/lemonade/l8s/pack
 rm -rf "$pack"
@@ -643,8 +657,12 @@ while read -r kind path name pins; do
       layer=$((layer + 1))
     done < "/etc/lemonade/$pins"
   else
-    tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
-      -C "$HOME/.cache/lemonade/bin/llamacpp" -cf "$out/0.tar" "$name"
+    layer=0
+    for directory in $(printf '%s\n' "$name" | tr , ' '); do
+      tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
+        -C "$HOME/.cache/lemonade/bin" -cf "$out/$layer.tar" "$directory"
+      layer=$((layer + 1))
+    done
   fi
   diffs=$(layer=0; while [ -e "$out/$layer.tar" ]; do
     printf '"sha256:%s"\n' "$(sha256sum "$out/$layer.tar" | cut -d' ' -f1)"
@@ -652,5 +670,82 @@ while read -r kind path name pins; do
   done | paste -sd,)
   printf '{"architecture":"%s","os":"linux","rootfs":{"type":"layers","diff_ids":[%s]}}' "$arch" "$diffs" > "$out/config.json"
   echo "l8s: packed $path"
-done < /etc/lemonade/images.txt
+done < /etc/lemonade/{{ $list }}
+{{- end }}
+{{- end }}
+
+{{- /* The container that pushes each image a pack left in /pack, as the only holder of the push password, and deletes it. */}}
+{{- define "l8s.pushContainer" -}}
+- name: push
+  image: {{ .Values.registry.orasImage }}
+  command:
+    - sh
+    - -c
+    - |
+      set -eu
+      for image in /pack/*/; do
+        [ -e "$image/ref" ] || continue
+        cd "$image"
+        ref=l8s-registry.{{ .Release.Namespace }}.svc:5000/$(cat ref)
+        set --
+        layer=0
+        while [ -e "$layer.tar" ]; do
+          set -- "$@" "$layer.tar:application/vnd.oci.image.layer.v1.tar"
+          layer=$((layer + 1))
+        done
+        {{- /* The created time is fixed, so a pack pushed twice keeps its digest. */}}
+        oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin \
+          --annotation org.opencontainers.image.created=1970-01-01T00:00:00Z \
+          --config config.json:application/vnd.oci.image.config.v1+json "$ref" "$@" \
+          < /etc/l8s-registry-push/password ||
+          { echo "l8s: $ref didn't reach the registry, for the reason ORAS gives above"; exit 1; }
+        cd /
+        rm -rf "$image"
+      done
+  env:
+    - name: HOME
+      value: /tmp
+  securityContext:
+    {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+  volumeMounts:
+    - name: data
+      mountPath: /pack
+      subPath: l8s/pack
+    - name: registry-ca
+      mountPath: /etc/l8s-registry
+      readOnly: true
+    - name: registry-push
+      mountPath: /etc/l8s-registry-push
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+{{- end }}
+
+{{- /* With hosts, each ROCm build the hosts lack, as JSON: per GPU family, built on the first host of
+that family, unless some host of it already runs that build, as Helm reads its Deployment. */}}
+{{- define "l8s.rocmBuilds" -}}
+{{- $images := include "l8s.images" . | fromJson }}
+{{- $builds := dict }}
+{{- $running := dict }}
+{{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- if eq .backend "rocm" }}
+{{- $ref := printf "%s/%s" $.Values.registry.address (get $images.builds .build).path }}
+{{- range dig "spec" "template" "spec" "volumes" (list) (lookup "apps/v1" "Deployment" $.Release.Namespace .name) }}
+{{- if and (eq .name "build") (eq (dig "image" "reference" "" .) $ref) }}
+{{- $_ := set $running $ref true }}
+{{- end }}
+{{- end }}
+{{- if not (hasKey $builds .build) }}
+{{- $_ := set $builds .build (dict "build" .build "ref" $ref "builder" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $needed := list }}
+{{- range $build := keys $builds | sortAlpha }}
+{{- $entry := get $builds $build }}
+{{- if not (hasKey $running $entry.ref) }}
+{{- $needed = append $needed $entry }}
+{{- end }}
+{{- end }}
+{{- toJson $needed }}
 {{- end }}

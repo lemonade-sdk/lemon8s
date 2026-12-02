@@ -4,11 +4,11 @@ host's devices, so only the first install starts every host's Lemonade. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
-{{- with $root }}
-{{- $deployments := list }}
-{{- range include "l8s.lemonades" . | fromJsonArray }}
-{{- $deployments = append $deployments .name }}
+{{- $targets := list }}
+{{- range index . 2 }}
+{{- $targets = append $targets (printf "%s:%s" .name .host) }}
 {{- end }}
+{{- with $root }}
 {{- $selector := list }}
 {{- range $key, $value := include "l8s.selectorLabels" . | fromYaml }}
 {{- $selector = append $selector (printf "%s=%s" $key $value) }}
@@ -61,14 +61,23 @@ spec:
                   -H "Authorization: Bearer $(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" "$@"
               }
               {{- if .Values.hosts }}
-              for deployment in {{ $deployments | join " " }}; do
-                call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' \
-                  "https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/$deployment/scale" >/dev/null
+              for target in {{ $targets | join " " }}; do
+                api="https://$host:$KUBERNETES_SERVICE_PORT/apis/apps/v1/namespaces/{{ .Release.Namespace }}/deployments/${target%%:*}"
+                call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
+                {{- if eq $replicas 0 }}
+                until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
+                  exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
+                  call -G --data-urlencode "labelSelector={{ $selector | sortAlpha | join "," }},l8s.io/host=${target##*:}" \
+                    "https://$host:$KUBERNETES_SERVICE_PORT/api/v1/namespaces/{{ .Release.Namespace }}/pods" |
+                  perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
+                  sleep 1
+                done
+                {{- end }}
               done
               {{- else }}
               call -X PATCH -H "Content-Type: application/merge-patch+json" -d '{"spec":{"replicas":{{ $replicas }}}}' "$api/scale" >/dev/null
               {{- end }}
-              {{- if eq $replicas 0 }}
+              {{- if and (eq $replicas 0) (not .Values.hosts) }}
               {{- /* Until no pod is left, terminating ones included, which the status counts only with the DeploymentReplicaSetTerminatingReplicas feature gate. */}}
               until call "$api" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); $s = $d->{status};
                 exit !($s->{observedGeneration} >= $d->{metadata}{generation} && !$s->{replicas})' &&
@@ -77,6 +86,8 @@ spec:
                 perl -MJSON::PP -0777 -ne 'exit !!@{decode_json($_)->{items}}'; do
                 sleep 1
               done
+              {{- end }}
+              {{- if eq $replicas 0 }}
               echo "l8s: Lemonade stopped for the download"
               {{- else }}
               echo "l8s: Lemonade started again"
@@ -86,9 +97,23 @@ spec:
 {{- end }}
 {{- end }}
 {{- if .Values.models }}
+{{- $lemonades := include "l8s.lemonades" . | fromJsonArray }}
 {{- $deployments := list }}
-{{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- range $lemonades }}
 {{- $deployments = append $deployments .name }}
+{{- end }}
+{{- /* With hosts, only a host that builds for its GPU family stops; a first install starts every host. */}}
+{{- $stop := $lemonades }}
+{{- $start := $lemonades }}
+{{- if .Values.hosts }}
+{{- $stop = list }}
+{{- range include "l8s.rocmBuilds" . | fromJsonArray }}
+{{- $stop = append $stop .builder }}
+{{- end }}
+{{- $start = ternary $lemonades $stop .Release.IsInstall }}
+{{- if .Release.IsInstall }}
+{{- $stop = list }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: ServiceAccount
@@ -118,7 +143,7 @@ rules:
     resources: [deployments/scale]
     resourceNames: [{{ $deployments | join ", " }}]
     verbs: [patch]
-  {{- if not .Values.hosts }}
+  {{- if $stop }}
   # Its status shows when it has scaled Lemonade down, and the pods when the last one is gone.
   - apiGroups: [apps]
     resources: [deployments]
@@ -169,10 +194,12 @@ spec:
     - Egress
   egress:
     {{- include "l8s.apiServerEgress" . | nindent 4 }}
+{{- if $stop }}
 ---
-{{- if not .Values.hosts }}
-{{ include "l8s.scaleJob" (list . 0) }}
----
+{{ include "l8s.scaleJob" (list . 0 $stop) }}
 {{- end }}
-{{ include "l8s.scaleJob" (list . 1) }}
+{{- if $start }}
+---
+{{ include "l8s.scaleJob" (list . 1 $start) }}
+{{- end }}
 {{- end }}
