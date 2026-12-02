@@ -21,7 +21,7 @@ Run these from the repository's root, with the `operator.json` that the README's
    kubectl create namespace open-webui
    kubectl label namespace open-webui pod-security.kubernetes.io/enforce=restricted
    kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > l8s-ca.pem
-   kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt=l8s-ca.pem
+   kubectl -n open-webui create configmap l8s-ca --from-file=ca.crt=l8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
    KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana --expires 30d |
      jq -b -R '{apiVersion: "v1", kind: "Secret", metadata: {name: "l8s-key"}, stringData: {key: .}}' | kubectl -n open-webui create -f -
    ```
@@ -46,12 +46,22 @@ Run these from the repository's root, with the `operator.json` that the README's
 - **The URL and the key:** `openaiBaseApiUrl` is the gateway's address inside the cluster, which its certificate names, and the key comes from the `l8s-key` Secret. With `ENABLE_PERSISTENT_CONFIG` off, Open WebUI reads both again whenever it starts; a change in its **Admin Settings** lasts until then.
 - **The certificate:** `AIOHTTP_CLIENT_SESSION_SSL` names the CA file. It's the narrowest setting that works, since Open WebUI has none for one connection alone: it covers its server's connections to models, sign-in providers, web search, webhooks, and the like, which then trust that file in place of the public CAs. So it makes Open WebUI trust nothing else, and those other services can't be reached over HTTPS.
 - **No outside calls:** `OFFLINE_MODE` turns off update checks and model downloads, the image turns off telemetry, and `OLLAMA_BASE_URL` stops Open WebUI from looking for Ollama when it starts. On kind, through startup, sign-in, and a chat, its pod looked up only the gateway's name, and the browser loaded only from Open WebUI. Web search, image generation, sign-in through another provider, and the other features that call outside services stay off until an admin turns them on, and even then the NetworkPolicy blocks them.
-- **The network:** a NetworkPolicy lets the pod reach cluster DNS and the gateway, nothing else, and accepts connections only on its port, 8080. It names the gateway's namespace and release, `lemonade`; change them for another install.
+- **The network:** a NetworkPolicy lets the pod reach cluster DNS and the gateway, nothing else, and lets nothing reach it. A port-forward still works, since it doesn't pass through NetworkPolicy. It names the gateway's namespace and release, `lemonade`; change them for another install.
 - **The pod:** it runs under restricted Pod Security, without root, and keeps its accounts and chats on a 2 GiB volume.
 
-After each answer, Open WebUI asks the model for the chat's title, tags, and follow-up questions, with the same key. Without `AIOHTTP_CLIENT_SESSION_SSL`, the model menu is empty, and `kubectl -n open-webui logs statefulset/open-webui` shows `CERTIFICATE_VERIFY_FAILED`. To serve Open WebUI to others, give it an HTTPS address of its own, such as through its chart's `ingress` values.
+After each answer, Open WebUI asks the model for the chat's title, tags, and follow-up questions, with the same key. Without `AIOHTTP_CLIENT_SESSION_SSL`, the model menu is empty, and `kubectl -n open-webui logs statefulset/open-webui` shows `CERTIFICATE_VERIFY_FAILED`. To serve Open WebUI to others, give it an HTTPS address of its own, such as through its chart's `ingress` values, and add an `ingress` rule to the NetworkPolicy that admits your ingress controller's pods on port 8080. Make the first account before anyone else can reach it: whoever makes it administers Open WebUI and its key.
 
-A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To replace it, delete the `l8s-key` Secret, issue a key into it again as in step 1, and restart Open WebUI with `kubectl -n open-webui rollout restart statefulset/open-webui`. When the gateway's certificate changes, make the `l8s-ca` ConfigMap again and restart it the same way. To remove Open WebUI, with its volume, accounts, and chats, close its key, then uninstall it:
+A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. To replace it, close the old key, issue a new one into the Secret, and restart Open WebUI:
+
+```bash
+kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=operator.json ./l8s -n lemonade session close
+kubectl -n open-webui delete secret l8s-key
+KUBECONFIG=operator.json ./l8s -n lemonade session create --user ana --expires 30d |
+  jq -b -R '{apiVersion: "v1", kind: "Secret", metadata: {name: "l8s-key"}, stringData: {key: .}}' | kubectl -n open-webui create -f -
+kubectl -n open-webui rollout restart statefulset/open-webui
+```
+
+When the gateway's certificate changes, run the lines of step 1 that save `l8s-ca.pem` and make the ConfigMap again, then restart Open WebUI the same way. To remove Open WebUI, with its volume, accounts, and chats, close its key, then uninstall it:
 
 ```bash
 kubectl -n open-webui get secret l8s-key -o jsonpath='{.data.key}' | base64 -d | KUBECONFIG=operator.json ./l8s -n lemonade session close
@@ -82,11 +92,11 @@ models:
 
 The file holds the key, so only you should read it. `caBundlePath` adds `l8s-ca.pem` to the public CAs for this model's requests only; Continue's other models and connections don't trust it. Without it, the chat fails with "Connection error.", since Continue can't verify the gateway's certificate.
 
-Chat, and edits and applies, which use chat, work through the gateway's `/v1/chat/completions`. Autocomplete and codebase indexing don't yet: they need `/v1/completions` and embeddings, which the gateway doesn't serve ([More routes](../../ROADMAP.md#more-routes)).
+Chat works through the gateway's `/v1/chat/completions`, and so do edits and applies, which use chat. Autocomplete and codebase indexing don't yet: they need `/v1/completions` and embeddings, which the gateway doesn't serve ([More routes](../../ROADMAP.md#more-routes)).
 
 ## n8n
 
-[n8n](https://github.com/n8n-io/n8n) runs workflows whose AI nodes call an OpenAI-compatible API. Checked with n8n 2.49.9, in its container image, on Linux.
+[n8n](https://github.com/n8n-io/n8n) runs workflows whose AI nodes call an OpenAI-compatible API. Checked with n8n 2.49.9, in its container image, on Linux. These steps need Docker on Linux: on Windows, a container on the host's network can't reach a port-forward that kubectl runs on Windows.
 
 1. Start n8n with `l8s-ca.pem` mounted read-only and named by `NODE_EXTRA_CA_CERTS`. Through the host's network, n8n reaches the gateway's port-forward at `localhost`, a name the certificate holds, and serves only this computer, at `http://localhost:5678`. The last two settings stop it from sending usage data to n8n and checking for updates:
 
