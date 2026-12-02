@@ -76,3 +76,48 @@ tests:
       - equal:
           path: metadata.labels["app.kubernetes.io/name"]
           value: l8s
+
+  - it: makes no PodMonitor for the gateway without the gateway
+    set:
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: scrapes the gateway's metrics port with no key, beside Lemonade's monitor and with its labels
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+      metrics.podMonitor.labels:
+        release: kube-prometheus-stack
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PodMonitor
+      - equal:
+          path: metadata.name
+          value: lemonade-gateway
+      - equal:
+          path: metadata.labels.release
+          value: kube-prometheus-stack
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: l8s
+            app.kubernetes.io/instance: lemonade
+            app.kubernetes.io/component: gateway
+      - equal:
+          path: spec.podMetricsEndpoints
+          value:
+            - port: metrics
+
+  - it: refuses the gateway's PodMonitor without Prometheus's namespace, which its NetworkPolicy admits
+    set:
+      gateway.enabled: true
+      metrics.gatewayPodMonitor: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.gatewayPodMonitor needs metrics.namespace"

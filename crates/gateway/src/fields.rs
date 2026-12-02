@@ -25,6 +25,16 @@ pub enum Route {
     Messages,
 }
 
+impl Route {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Route::ChatCompletions => "chat_completions",
+            Route::Responses => "responses",
+            Route::Messages => "messages",
+        }
+    }
+}
+
 /// Fields the operator owns: a request naming one is refused, so a client can't steer the engine's
 /// slots, prompt cache, context, or launch arguments.
 const OPERATOR_FIELDS: [&str; 6] = [
@@ -51,11 +61,41 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
 const MAX_FIELDS: usize = 128;
 
-/// A checked body: its top-level fields as they came in, and the model it names.
+/// A checked body: its top-level fields as they came in, the model it names, and whether it
+/// offers tools, as agents' requests do.
 pub struct Checked<'a> {
     route: Route,
     fields: Vec<(String, &'a RawValue)>,
     pub model: String,
+    pub tools: bool,
+}
+
+/// The tokens an answer reports, or a streamed event: each count is the total so far, as a
+/// stream's later events repeat it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt: Option<u64>,
+    pub completion: Option<u64>,
+}
+
+impl Usage {
+    pub fn update(&mut self, later: Usage) {
+        self.prompt = later.prompt.or(self.prompt);
+        self.completion = later.completion.or(self.completion);
+    }
+}
+
+/// A `usage` object, in the names of chat completions, or of the Responses and Messages APIs.
+#[derive(Deserialize)]
+struct Counts {
+    #[serde(rename = "prompt_tokens")]
+    prompt: Option<u64>,
+    #[serde(rename = "completion_tokens")]
+    completion: Option<u64>,
+    #[serde(rename = "input_tokens")]
+    input: Option<u64>,
+    #[serde(rename = "output_tokens")]
+    output: Option<u64>,
 }
 
 /// An object's top-level fields, or why they were refused.
@@ -256,10 +296,14 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             r#"Unexpected role "system": each input message role must be "user" or "assistant"; put system text in the top-level system field"#,
         ));
     }
+    let tools = raw("tools")
+        .and_then(|tools| serde_json::from_str::<Vec<&RawValue>>(tools).ok())
+        .is_some_and(|tools| !tools.is_empty());
     Ok(Checked {
         route,
         fields,
         model,
+        tools,
     })
 }
 
@@ -331,6 +375,29 @@ pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
         })
         .collect();
     (!set.is_empty()).then(|| object(&fields, &set))
+}
+
+/// The usage an answer, or one streamed event's data, reports: its own, or that of the `message`
+/// or `response` it carries, as Messages and Responses streams do.
+pub fn usage(answer: &[u8]) -> Option<Usage> {
+    if !answer.windows(7).any(|w| w == b"\"usage\"") {
+        return None;
+    }
+    let fields = top_level(answer).ok()?;
+    let usage = |fields: &[(String, &RawValue)]| {
+        let (_, value) = fields.iter().find(|(key, _)| key == "usage")?;
+        let counts: Counts = serde_json::from_str(value.get()).ok()?;
+        Some(Usage {
+            prompt: counts.prompt.or(counts.input),
+            completion: counts.completion.or(counts.output),
+        })
+    };
+    usage(&fields).or_else(|| {
+        fields
+            .iter()
+            .filter(|(key, _)| key == "message" || key == "response")
+            .find_map(|(_, value)| usage(&top_level(value.get().as_bytes()).ok()?))
+    })
 }
 
 #[cfg(test)]
@@ -553,5 +620,56 @@ mod tests {
                 "{event}"
             );
         }
+    }
+
+    #[test]
+    fn a_body_offers_tools_only_with_at_least_one() {
+        for (body, tools) in [
+            (
+                r#"{"model": "m", "messages": [], "tools": [{"name": "ls"}]}"#,
+                true,
+            ),
+            (r#"{"model": "m", "messages": [], "tools": [ ]}"#, false),
+            (r#"{"model": "m", "messages": [], "tools": null}"#, false),
+            (r#"{"model": "m", "messages": []}"#, false),
+        ] {
+            assert_eq!(
+                check(Route::Messages, body.as_bytes()).unwrap().tools,
+                tools,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn usage_is_read_in_each_apis_names_and_nothing_else_of_the_answer() {
+        let counts = |prompt, completion| Some(Usage { prompt, completion });
+        for (answer, usage) in [
+            (
+                r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#,
+                counts(Some(12), Some(7)),
+            ),
+            (
+                r#"{"type":"response.completed","response":{"output":[],"usage":{"input_tokens":12,"output_tokens":7}}}"#,
+                counts(Some(12), Some(7)),
+            ),
+            (
+                r#"{"type":"message_start","message":{"content":[],"usage":{"input_tokens":12,"output_tokens":1}}}"#,
+                counts(Some(12), Some(1)),
+            ),
+            (
+                r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":7}}"#,
+                counts(None, Some(7)),
+            ),
+            (r#"{"choices":[{"delta":{"content":"\"usage\""}}]}"#, None),
+            (r#"{"choices":[]}"#, None),
+            ("[DONE]", None),
+        ] {
+            assert_eq!(super::usage(answer.as_bytes()), usage, "{answer}");
+        }
+        let mut stream = Usage::default();
+        stream.update(counts(Some(12), Some(1)).unwrap());
+        stream.update(counts(None, Some(7)).unwrap());
+        assert_eq!(Some(stream), counts(Some(12), Some(7)));
     }
 }

@@ -148,3 +148,15 @@ metrics:
     enabled: false
     # Labels your Prometheus selects monitors by, such as release: kube-prometheus-stack.
     labels: {}
+  # The namespace your Prometheus runs in, and your Perses for the dashboard.
+  namespace: ""
+  # With the gateway, its own metrics, on port 13310 with no key: requests by route, tags, and
+  # outcome, tokens and requests by engine, and time to first token, never naming a person, key,
+  # or request. Only pods with these labels in namespace reach them.
+  prometheusLabels:
+    app.kubernetes.io/name: prometheus
+  # With the gateway, a PodMonitor for its metrics, with podMonitor.labels.
+  gatewayPodMonitor: false
+  # A Perses dashboard of the hosts, engines, and requests, as the ConfigMap <release>-dashboard
+  # in namespace. docs/playbooks/dashboards.md shows how to install Prometheus and Perses for it.
+  dashboard: false
