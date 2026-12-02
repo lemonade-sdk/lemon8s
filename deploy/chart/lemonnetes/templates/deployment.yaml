@@ -80,6 +80,8 @@ spec:
             - -c
             - |
               set -eu
+              {{- /* No core dump, of Lemonade or an engine it starts, holds a prompt. */}}
+              ulimit -c 0
               {{- include "l8s.offline" . | nindent 14 }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:

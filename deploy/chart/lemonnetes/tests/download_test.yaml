@@ -533,6 +533,7 @@ tests:
             - -c
             - |
               set -eu
+              ulimit -c 0
               config=$HOME/.config/lemonade/config.json
               [ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
               exec lemond --host 0.0.0.0 --no-broadcast

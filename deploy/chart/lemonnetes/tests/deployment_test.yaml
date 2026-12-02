@@ -221,6 +221,13 @@ tests:
             timeoutSeconds: 10
             failureThreshold: 30
 
+  - it: starts Lemonade with core dumps off, so no crash writes a prompt to disk
+    template: deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^ulimit -c 0\n(.*\n)*exec lemond '
+
   - it: has Vulkan clear the GPU's local memory between engines
     template: deployment.yaml
     asserts:
