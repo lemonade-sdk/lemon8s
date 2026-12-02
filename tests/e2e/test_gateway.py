@@ -576,6 +576,26 @@ def test_the_messages_api_refuses_the_operators_fields(
     assert label(headers)["confidentiality"] == ["finance"]
 
 
+def test_the_messages_api_refuses_a_mid_conversation_system_role_as_claude_code_retries_on(
+    gateway, model, keys
+):
+    messages = [
+        *MESSAGE["messages"],
+        {"role": "system", "content": "Answer in French."},
+    ]
+    status, refused, headers = gateway.call(
+        "/v1/messages",
+        {"model": model, **MESSAGE, "messages": messages},
+        key=keys["finance"],
+    )
+    assert status == 400, refused
+    assert refused["type"] == "error", refused
+    assert refused["error"]["type"] == "invalid_request_error", refused
+    assert "Unexpected role" in refused["error"]["message"], refused
+    assert "input message role" in refused["error"]["message"], refused
+    assert label(headers)["confidentiality"] == ["finance"]
+
+
 def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
     question = MESSAGE["messages"][0]["content"]
     status, message, _ = gateway.call(
@@ -600,7 +620,6 @@ def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
                         {"type": "text", "text": question},
                     ],
                 },
-                {"role": "system", "content": "Answer in French."},
             ],
         },
         key=keys["finance"],
