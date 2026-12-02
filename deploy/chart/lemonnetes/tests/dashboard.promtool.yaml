@@ -82,3 +82,47 @@ tests:
             value: 1
           - labels: '{model="Qwen3-4B", recipe="llamacpp"}'
             value: 1
+  - name: the download Job reads succeeded once complete, though a pod failed first, and retrying between a failed pod and the next
+    interval: 1m
+    input_series:
+      - series: kube_job_complete{job_name="lemonade-download", condition="true"}
+        values: 0x5 1x5
+      - series: kube_job_failed{job_name="lemonade-download", condition="true"}
+        values: 0x10
+      - series: kube_job_status_active{job_name="lemonade-download"}
+        values: 1x2 0x2 1 0x5
+      - series: kube_job_status_failed{job_name="lemonade-download"}
+        values: 0x2 1x8
+      - series: kube_pod_info{created_by_kind="Job", created_by_name="lemonade-download", node="node-a", pod="lemonade-download-a"}
+        values: 1x10
+      - series: l8s_model_info{namespace="lemonade", model_object="lemonade-a", model="Qwen3-0.6B", recipe="llamacpp"}
+        values: 1x10
+    promql_expr_test:
+      - expr: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
+        eval_time: 3m
+        exp_samples:
+          - labels: '{job_name="lemonade-download", node="node-a", state="retrying"}'
+            value: 1
+      - expr: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
+        eval_time: 8m
+        exp_samples:
+          - labels: '{job_name="lemonade-download", node="node-a", state="succeeded"}'
+            value: 1
+  - name: an engine's latest speed is the newest gateway's, not an older one's that ran faster, and holds once both are gone
+    interval: 1m
+    input_series:
+      - series: lemonade_model_tokens_per_second{model_name="engine-a", pod="lemonade-gateway-old"}
+        values: 90x10
+      - series: lemonade_model_tokens_per_second{model_name="engine-a", pod="lemonade-gateway-new"}
+        values: _x11 40x10
+    promql_expr_test:
+      - expr: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
+        eval_time: 18m
+        exp_samples:
+          - labels: '{model_name="engine-a"}'
+            value: 40
+      - expr: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
+        eval_time: 60m
+        exp_samples:
+          - labels: '{model_name="engine-a"}'
+            value: 40

@@ -442,7 +442,7 @@ spec:
       spec:
         display:
           name: Model download
-          description: "Lemonnetes's pods: the download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, its host, how long ago it started, how long it took, and how many Models are declared. Progress per model is only in its log, until several hosts add a state per model."
+          description: "Lemonnetes's pods: the download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, succeeded, failed, running, or retrying after a failed pod, its host, how long ago it started, how long it took, and how many Models are declared. Progress per model is only in its log, until several hosts add a state per model."
         plugin:
           kind: Table
           spec:
@@ -475,19 +475,19 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"failed\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_succeeded{job_name=~\".+-download\"} > 0), \"state\", \"succeeded\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
+                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"failed\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_succeeded{job_name=~\".+-download\"} > 0), \"state\", \"succeeded\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
+                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"failed\", \"\", \"\") or label_replace(max by (job_name) (kube_job_status_succeeded{job_name=~\".+-download\"} > 0), \"state\", \"succeeded\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
+                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
     models:
       kind: Panel
       spec:
@@ -848,7 +848,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (last_over_time(lemonade_model_tokens_per_second[24h]))"
+                  query: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
                   seriesNameFormat: "{{model_name}}"
     model-first-token:
       kind: Panel
@@ -872,7 +872,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (last_over_time(lemonade_model_time_to_first_token_seconds[24h]))"
+                  query: "max by (model_name) (lemonade_model_time_to_first_token_seconds) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_time_to_first_token_seconds))[24h:5m]))"
                   seriesNameFormat: "{{model_name}}"
     slots:
       kind: Panel
@@ -896,14 +896,14 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (last_over_time(lemonade_llamacpp_n_busy_slots_per_decode[24h]))"
+                  query: "max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode) or max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode))[24h:5m]))"
                   seriesNameFormat: "{{model_name}} busy slots"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (lemonade_llamacpp_requests_deferred or 0 * last_over_time(lemonade_llamacpp_requests_deferred[24h]))"
+                  query: "max by (model_name) (lemonade_llamacpp_requests_deferred) or 0 * max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_requests_deferred))[24h:5m]))"
                   seriesNameFormat: "{{model_name}} deferred"
     lemonade-reachable:
       kind: Panel
