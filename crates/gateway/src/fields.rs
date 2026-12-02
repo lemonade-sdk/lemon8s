@@ -1,6 +1,6 @@
 //! What the gateway lets through in a request body, and what it sets itself (R10): no fields that
 //! steer Lemonade's engines or their prompt cache, on the Responses API nothing that reaches a
-//! stored conversation, and on the Messages API only the fields and content blocks it serves.
+//! stored conversation, and on the Messages API no cache hints or caller metadata.
 //!
 //! A body is never built into a tree: its top-level fields stay the raw JSON they came in, and
 //! the Responses API's input items and the Messages API's messages, blocks, and tools are read one
@@ -48,22 +48,6 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
     "reasoning",
 ];
 
-/// Messages API fields sent on to the engine. Any other is refused, but those `STRIPPED`.
-const MESSAGES_FIELDS: [&str; 12] = [
-    "model",
-    "messages",
-    "max_tokens",
-    "system",
-    "stop_sequences",
-    "stream",
-    "temperature",
-    "top_p",
-    "top_k",
-    "tools",
-    "tool_choice",
-    "output_config",
-];
-
 /// Messages API fields that clients such as Claude Code send and Lemonade doesn't apply to local
 /// models: dropped, so a relayed provider doesn't get them either. Each block and tool also loses
 /// its `cache_control`.
@@ -74,17 +58,11 @@ const STRIPPED: [&str; 4] = [
     "context_management",
 ];
 
-/// Content blocks a message may carry. An image's source is base64: Lemonade drops any other.
-const BLOCK_TYPES: [&str; 4] = ["text", "image", "tool_use", "tool_result"];
-
-/// Content blocks a tool result may carry. Lemonade drops its images.
-const RESULT_TYPES: [&str; 2] = ["text", "image"];
-
 /// The Messages API's lists of objects, by their top-level field.
 const LISTS: [(&str, List); 3] = [
     ("messages", List::Messages),
-    ("system", List::System),
-    ("tools", List::Tools),
+    ("system", List::Flat),
+    ("tools", List::Flat),
 ];
 
 /// Top-level fields a body may have: no client sends more, and each is held while it waits.
@@ -205,28 +183,18 @@ impl<'de> Deserialize<'de> for InputItems {
     }
 }
 
-/// What a Messages API image block's source says about itself.
-#[derive(Deserialize)]
-struct Source {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-}
-
-/// A list of objects in a Messages API body.
+/// A list in a Messages API body whose objects may carry `cache_control`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum List {
     Messages,
-    /// A message's content blocks.
+    /// A message's content blocks, a tool result among them.
     Blocks,
-    /// A tool result's content blocks.
-    Results,
-    /// The system prompt's blocks: text only.
-    System,
-    Tools,
+    /// The system prompt's blocks, a tool result's, or the tools.
+    Flat,
 }
 
-/// Reads a list of objects one at a time: refuses a content block of a type that isn't served,
-/// and with `out`, writes each object there without its `cache_control`.
+/// Reads a list one item at a time, and with `out`, writes each there: an object without its
+/// `cache_control`, and anything else as it came, for Lemonade to drop.
 struct Objects<'o> {
     list: List,
     out: Option<&'o mut Vec<u8>>,
@@ -244,73 +212,42 @@ impl<'de> Visitor<'de> for Objects<'_> {
     type Value = Result<(), Refusal>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a list of objects")
+        f.write_str("a list")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(mut self, mut items: A) -> Result<Self::Value, A::Error> {
-        let (served, place): (&[&str], &str) = match self.list {
-            List::Blocks => (&BLOCK_TYPES, "a message"),
-            List::Results => (&RESULT_TYPES, "a tool result"),
-            List::System => (&["text"], "a system prompt"),
-            List::Messages | List::Tools => (&[], ""),
-        };
         let nested = match self.list {
             List::Messages => Some(List::Blocks),
-            List::Blocks => Some(List::Results),
-            List::Results | List::System | List::Tools => None,
+            List::Blocks => Some(List::Flat),
+            List::Flat => None,
+        };
+        let content = |key: &str, value: &RawValue| {
+            nested.filter(|_| key == "content" && value.get().starts_with('['))
         };
         let mut refused = None;
         let mut separator = b'[';
-        while let Some(TopLevel(fields)) = items.next_element::<TopLevel<'de>>()? {
-            let fields = match fields {
-                Ok(fields) if refused.is_none() => fields,
-                Ok(_) => continue,
-                Err(refusal) => {
-                    refused = refused.or(Some(refusal));
-                    continue;
-                }
-            };
-            if !served.is_empty() {
-                let field = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v);
-                let kind = field("type").and_then(|v| serde_json::from_str::<String>(v.get()).ok());
-                let base64 = || {
-                    field("source")
-                        .and_then(|v| serde_json::from_str::<Source>(v.get()).ok())
-                        .is_some_and(|source| source.kind.as_deref() == Some("base64"))
-                };
-                let problem = match kind.as_deref() {
-                    None => Some(format!("untyped blocks aren't served in {place}")),
-                    Some(kind) if !served.contains(&kind) => {
-                        Some(format!("{kind} blocks aren't served in {place}"))
-                    }
-                    Some("image") if !base64() => {
-                        Some("an image block is served only with a base64 source".to_owned())
-                    }
-                    Some(_) => None,
-                };
-                if let Some(message) = problem {
-                    refused = Some(Refusal::new(
-                        StatusCode::BAD_REQUEST,
-                        "unsupported_input",
-                        message,
-                    ));
-                    continue;
-                }
+        while let Some(item) = items.next_element::<&'de RawValue>()? {
+            if refused.is_some() {
+                continue;
             }
-            let content = |key: &str, value: &RawValue| {
-                nested.filter(|_| key == "content" && value.get().starts_with('['))
-            };
-            let written = match self.out.as_deref_mut() {
-                Some(out) => {
-                    out.push(separator);
-                    object(out, &fields, &["cache_control"], &[], content)
-                }
-                None => fields.iter().try_for_each(|(key, value)| {
-                    content(key, value).map_or(Ok(()), |list| objects(value.get(), list, None))
-                }),
-            };
-            refused = written.err();
+            if let Some(out) = self.out.as_deref_mut() {
+                out.push(separator);
+            }
             separator = b',';
+            let Ok(TopLevel(fields)) = serde_json::from_str::<TopLevel>(item.get()) else {
+                if let Some(out) = self.out.as_deref_mut() {
+                    out.extend_from_slice(item.get().as_bytes());
+                }
+                continue;
+            };
+            refused = fields
+                .and_then(|fields| match self.out.as_deref_mut() {
+                    Some(out) => object(out, &fields, &["cache_control"], &[], content),
+                    None => fields.iter().try_for_each(|(key, value)| {
+                        content(key, value).map_or(Ok(()), |list| objects(value.get(), list, None))
+                    }),
+                })
+                .err();
         }
         if let Some(out) = self.out {
             if separator == b'[' {
@@ -330,7 +267,7 @@ fn objects(raw: &str, list: List, out: Option<&mut Vec<u8>>) -> Result<(), Refus
             Err(Refusal::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_body",
-                "each message, content block, and tool is a JSON object",
+                "a list in the body isn't one",
             ))
         })
 }
@@ -382,15 +319,6 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         }
     }
     if route == Route::Messages {
-        if let Some((field, _)) = fields.iter().find(|(k, _)| {
-            !MESSAGES_FIELDS.contains(&k.as_str()) && !STRIPPED.contains(&k.as_str())
-        }) {
-            return Err(Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "unsupported_field",
-                format!("{field} isn't served on the Messages API"),
-            ));
-        }
         for (field, list) in LISTS {
             if let Some(value) = raw(field).filter(|v| v.starts_with('[')) {
                 objects(value, list, None)?;
@@ -697,55 +625,41 @@ mod tests {
     }
 
     #[test]
-    fn messages_fields_outside_the_ones_served_are_refused() {
-        for field in [
-            "container",
-            "service_tier",
-            "speed",
-            "inference_geo",
-            "store",
-        ] {
-            let body = format!(r#"{{"model": "m", "messages": [], "{field}": 1}}"#);
-            assert_eq!(
-                refused(Route::Messages, &body),
-                "unsupported_field",
-                "{field}"
-            );
-        }
+    fn messages_pass_on_the_fields_and_blocks_lemonade_drops_itself() {
+        let body = json!({
+            "model": "m",
+            "container": "container_1",
+            "service_tier": "auto",
+            "system": [{"type": "document", "source": {"type": "text", "data": "42"}}],
+            "tools": [{"type": "web_search_20260209", "name": "web_search", "cache_control": {"type": "ephemeral"}}],
+            "messages": [
+                "not a message",
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": [
+                    {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}},
+                    {"type": "tool_reference", "tool_name": "multiply", "cache_control": {"type": "ephemeral"}},
+                    {"type": "tool_result", "tool_use_id": "t", "content": [{"type": "document"}, 1]},
+                    7
+                ]}
+            ]
+        });
+        let mut expected = body.clone();
+        expected["model"] = json!("user.engine");
+        expected["tools"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_control");
+        expected["messages"][2]["content"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("cache_control");
+        assert_eq!(sent(Route::Messages, &body), expected);
     }
 
     #[test]
-    fn messages_carry_only_text_base64_image_tool_use_and_tool_result_blocks() {
-        let image = r#"{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}"#;
-        for body in [
-            format!(r#"{{"model": "m", "messages": [{{"role": "user", "content": [{image}]}}]}}"#),
-            format!(
-                r#"{{"model": "m", "messages": [{{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "t", "content": [{image}, {{"type": "text", "text": "42"}}]}}]}}]}}"#
-            ),
-        ] {
-            assert_eq!(refused(Route::Messages, &body), "", "{body}");
-        }
-        for body in [
-            r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}]}]}"#,
-            r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "file", "file_id": "file_1"}}]}]}"#,
-            r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "base64"}}]}]}"#,
-            r#"{"model": "m", "messages": [{"role": "user", "content": [{"text": "no type"}]}]}"#,
-            r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [{"type": "document"}]}]}]}"#,
-            r#"{"model": "m", "messages": [], "system": [{"type": "tool_use", "id": "t", "name": "n", "input": {}}]}"#,
-        ] {
-            assert_eq!(
-                refused(Route::Messages, body),
-                "unsupported_input",
-                "{body}"
-            );
-        }
-        for body in [
-            r#"{"model": "m", "messages": ["hi"]}"#,
-            r#"{"model": "m", "messages": [{"role": "user", "content": [1]}]}"#,
-            r#"{"model": "m", "messages": [], "tools": [[]]}"#,
-        ] {
-            assert_eq!(refused(Route::Messages, body), "invalid_body", "{body}");
-        }
+    fn a_block_with_a_field_twice_is_refused() {
+        let body = r#"{"model": "m", "messages": [{"role": "user", "content": [{"type": "text", "text": "a", "text": "b"}]}]}"#;
+        assert_eq!(refused(Route::Messages, body), "duplicate_field");
     }
 
     #[test]

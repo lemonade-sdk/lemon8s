@@ -541,14 +541,28 @@ def test_fields_the_operator_owns_are_refused(
 
 
 @pytest.mark.parametrize(
-    ("field", "value", "code"),
-    [
-        ("container", "container_1", "unsupported_field"),
-        ("ctx_size", 4096, "operator_field"),
-        ("cache_prompt", True, "operator_field"),
-        (
-            "messages",
-            [
+    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", True)]
+)
+def test_the_messages_api_refuses_the_operators_fields(
+    gateway, model, keys, field, value
+):
+    status, refused, headers = messages_call(
+        gateway, {"model": model, **MESSAGE, field: value}, keys["finance"]
+    )
+    assert status == 400, refused
+    assert refused["error"]["code"] == "operator_field", refused
+    assert label(headers)["confidentiality"] == ["finance"]
+
+
+def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
+    question = MESSAGE["messages"][0]["content"]
+    status, message, _ = messages_call(
+        gateway,
+        {
+            "model": model,
+            **MESSAGE,
+            "container": "container_1",
+            "messages": [
                 {
                     "role": "user",
                     "content": [
@@ -557,25 +571,20 @@ def test_fields_the_operator_owns_are_refused(
                             "source": {
                                 "type": "text",
                                 "media_type": "text/plain",
-                                "data": "42",
+                                "data": "The answer is 41.",
                             },
-                        }
+                        },
+                        {"type": "tool_reference", "tool_name": "multiply"},
+                        {"type": "text", "text": question},
                     ],
-                }
+                },
+                {"role": "system", "content": "Answer in French."},
             ],
-            "unsupported_input",
-        ),
-    ],
-)
-def test_the_messages_api_refuses_what_it_doesnt_serve(
-    gateway, model, keys, field, value, code
-):
-    status, refused, headers = messages_call(
-        gateway, {"model": model, **MESSAGE, field: value}, keys["finance"]
+        },
+        keys["finance"],
     )
-    assert status == 400, refused
-    assert refused["error"]["code"] == code, refused
-    assert label(headers)["confidentiality"] == ["finance"]
+    assert status == 200, message
+    assert "42" in message["content"][0]["text"], message
 
 
 @pytest.mark.parametrize(
