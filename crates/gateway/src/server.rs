@@ -121,6 +121,20 @@ impl Sticky {
 /// Admission to one engine: the first answers at once, the second those and the ones waiting.
 type Admission = (Arc<Semaphore>, Arc<Semaphore>);
 
+/// Where a request's candidates left it.
+enum Placed {
+    /// No engine serves the request.
+    Nowhere,
+    /// Every engine that does admits no more.
+    Busy,
+    /// An engine, with the request's place in its admission, and its slots to wait for.
+    Admitted {
+        candidate: Candidate,
+        place: OwnedSemaphorePermit,
+        running: Arc<Semaphore>,
+    },
+}
+
 /// A request body as read, with the share of the byte budget it holds until it's sent.
 struct Received {
     path: String,
@@ -259,6 +273,37 @@ impl Gateway {
                 })
             })
             .cloned()
+    }
+
+    /// The engine `choose` picks for `session`, with a place in its admission taken; if another
+    /// request took that engine's last place in the meantime, the next choice among the rest.
+    fn admit(&self, session: &str, candidates: &[Candidate]) -> Placed {
+        if candidates.is_empty() {
+            return Placed::Nowhere;
+        }
+        let mut left = candidates.to_vec();
+        while let Some(candidate) = self.choose(session, &left) {
+            let (admitted, running) = self
+                .engines
+                .lock()
+                .entry(candidate.deployment.clone())
+                .or_insert_with(|| {
+                    (
+                        Arc::new(Semaphore::new(self.engine_parallel + ENGINE_WAITING)),
+                        Arc::new(Semaphore::new(self.engine_parallel)),
+                    )
+                })
+                .clone();
+            if let Ok(place) = admitted.try_acquire_owned() {
+                return Placed::Admitted {
+                    candidate,
+                    place,
+                    running,
+                };
+            }
+            left.retain(|c| c.deployment != candidate.deployment);
+        }
+        Placed::Busy
     }
 
     fn remember(&self, session: String, deployment: String) {
@@ -468,20 +513,6 @@ impl Gateway {
                 "the model's engine for this key isn't ready; try again shortly",
             )
         };
-        let candidate = self
-            .choose(&opened.session, &opened.candidates)
-            .ok_or_else(not_ready)?;
-        let (admitted, running) = self
-            .engines
-            .lock()
-            .entry(candidate.deployment.clone())
-            .or_insert_with(|| {
-                (
-                    Arc::new(Semaphore::new(self.engine_parallel + ENGINE_WAITING)),
-                    Arc::new(Semaphore::new(self.engine_parallel)),
-                )
-            })
-            .clone();
         let busy = || {
             let mut busy = refused(
                 &Refusal::new(
@@ -495,8 +526,14 @@ impl Gateway {
                 .insert(RETRY_AFTER, HeaderValue::from_static("1"));
             busy
         };
-        let Ok(admitted) = admitted.try_acquire_owned() else {
-            return Ok(busy());
+        let (candidate, admitted, running) = match self.admit(&opened.session, &opened.candidates) {
+            Placed::Nowhere => return Err(not_ready()),
+            Placed::Busy => return Ok(busy()),
+            Placed::Admitted {
+                candidate,
+                place,
+                running,
+            } => (candidate, place, running),
         };
         let Ok(Ok(running)) = tokio::time::timeout(BODY_TIMEOUT, running.acquire_owned()).await
         else {
@@ -1191,6 +1228,51 @@ mod tests {
         let (call, on, socket) = chat_on(&gateway, &engines, KEY).await;
         assert_eq!(on, 0);
         answer(call, socket).await;
+    }
+
+    #[tokio::test]
+    async fn admission_moves_on_when_the_chosen_engine_has_no_place_left() {
+        let (control, _sessions, _engines) = hosts(2);
+        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let candidates = gateway
+            .control
+            .open_request(&KeyHash::of(KEY), None)
+            .unwrap()
+            .candidates;
+        // Free slots but no waiting place left, as when another request took the last one after
+        // the choice: the choice prefers it, and admission takes the other.
+        gateway.engines.lock().insert(
+            "engine-finance".to_owned(),
+            (
+                Arc::new(Semaphore::new(0)),
+                Arc::new(Semaphore::new(PARALLEL)),
+            ),
+        );
+        gateway.engines.lock().insert(
+            "engine-finance-1".to_owned(),
+            (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(0))),
+        );
+        assert_eq!(
+            gateway
+                .choose("uid-session", &candidates)
+                .unwrap()
+                .deployment,
+            "engine-finance"
+        );
+        let Placed::Admitted {
+            candidate,
+            place: _held,
+            ..
+        } = gateway.admit("uid-session", &candidates)
+        else {
+            panic!("no engine admitted the request");
+        };
+        assert_eq!(candidate.deployment, "engine-finance-1");
+        assert!(matches!(
+            gateway.admit("uid-session", &candidates),
+            Placed::Busy
+        ));
+        assert!(matches!(gateway.admit("uid-session", &[]), Placed::Nowhere));
     }
 
     #[test]
