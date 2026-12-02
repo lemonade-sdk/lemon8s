@@ -165,6 +165,25 @@ namespace's kubernetes EndpointSlice. */}}
   mountPath: /tmp
 {{- end }}
 
+{{- /* Lemonade's pod reads the volume, which only the download Job writes, so an engine it runs can't
+change the builds, models, or record the next Job and the next start use; it writes only its
+settings and model definitions, under .config. */}}
+{{- define "l8s.servingVolumeMounts" -}}
+- name: data
+  mountPath: /var/lib/lemonade
+  readOnly: true
+- name: data
+  mountPath: /var/lib/lemonade/.config
+  subPath: .config
+- name: defaults
+  mountPath: /etc/lemonade
+  readOnly: true
+- name: run
+  mountPath: /run/lemonade
+- name: tmp
+  mountPath: /tmp
+{{- end }}
+
 {{- define "l8s.gatewaySelectorLabels" -}}
 app.kubernetes.io/name: l8s
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -356,19 +375,20 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- toJson $files }}
 {{- end }}
 
-{{- /* Lemonade's saved settings override its defaults, so a saved offline is dropped before Lemonade
-starts, leaving each process the one its defaults file sets. A file that isn't a JSON object stays
-for Lemonade, which sets it aside and starts from its defaults. */}}
+{{- /* Lemonade's saved settings override its defaults, so before Lemonade's pod starts it, a saved
+offline goes, leaving the one its defaults file sets, and so do the catalog URLs, telemetry, and
+cloud providers, which reach the network whatever offline says. A file that isn't a JSON object
+stays for Lemonade, which sets it aside and starts from its defaults. */}}
 {{- define "l8s.offline" -}}
 config=$HOME/.config/lemonade/config.json
-[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete $c->{offline}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
+[ ! -e "$config" ] || perl -MJSON::PP -0777 -i -pe '$c = eval { decode_json($_) }; if (ref $c eq "HASH") { delete @$c{qw(offline model_catalogs telemetry cloud_providers)}; $_ = JSON::PP->new->pretty->canonical->encode($c) }' "$config"
 {{- end }}
 
 {{- /* Checks each llama.cpp role's files, as the Lemonade on 127.0.0.1:13305 resolves them, against
 its pins: in the download Job, and in Lemonade's pod before Lemonade starts. */}}
 {{- define "l8s.checkPins" -}}
 while read -r id role pins; do
-  listed=$(curl -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+  listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
     grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
   root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)/.*|\1|p')
   found=$(printf '%s\n' "$listed" | sed "s|^$root/||" | sort)
@@ -379,7 +399,7 @@ while read -r id role pins; do
   }
   cd "$root"
   sha256sum --strict --quiet -c "/etc/lemonade/$pins" || {
-    echo "l8s: $id differs from its pins. Check them; to download it again, remove it from models, upgrade, run kubectl -n {{ .Release.Namespace }} exec deploy/{{ .Release.Name }} -- lemonade delete $id, and add it back."
+    echo "l8s: $id differs from its pins. Check them; each upgrade downloads a file that differs from its pin again."
     exit 2
   }
 done < /etc/lemonade/models.txt

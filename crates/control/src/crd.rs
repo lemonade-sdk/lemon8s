@@ -15,9 +15,12 @@ use serde_json::{Map, Value};
 
 use crate::Name;
 
-/// The schema of a resource's list of tags: at most 64, each a `Name`.
+/// The schema of a resource's list of tags: a set of at most 64, each a `Name`, which the API server
+/// compares in any order and keeps free of repeats.
 #[derive(JsonSchema)]
-pub struct Tags(#[schemars(length(max = 64))] pub Vec<Name>);
+pub struct Tags(
+    #[schemars(length(max = 64), extend("x-kubernetes-list-type" = "set"))] pub Vec<Name>,
+);
 
 /// A person, named by `metadata.name`. Deleting it revokes them: their sessions are deleted with
 /// it, and a `User` created again under the same name is someone new, with no keys.

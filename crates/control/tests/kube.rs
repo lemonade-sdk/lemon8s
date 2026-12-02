@@ -708,6 +708,67 @@ async fn the_api_server_enforces_the_model_rules() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn tags_are_a_set_so_their_order_is_no_change_and_none_repeats() {
+    let cluster = Cluster::connect().await;
+    cluster
+        .create(&model("qwen3", MODEL, &["legal", "finance"]))
+        .await;
+    cluster
+        .create(&deployment(
+            DEPLOYMENT,
+            &cluster.node,
+            &["legal", "finance"],
+        ))
+        .await;
+    for (resource, name, field, changed) in [
+        (
+            ApiResource::erase::<Model>(&()),
+            "qwen3",
+            "approvedFor",
+            "immutable",
+        ),
+        (
+            ApiResource::erase::<ModelDeployment>(&()),
+            DEPLOYMENT,
+            "trustedFor",
+            "a ModelDeployment never changes",
+        ),
+    ] {
+        let api: Api<DynamicObject> =
+            Api::namespaced_with(cluster.client.clone(), &cluster.namespace, &resource);
+        let tags = |tags: &[&str]| Patch::Merge(json!({"spec": {field: tags}}));
+        api.patch(name, &PatchParams::default(), &tags(&["finance", "legal"]))
+            .await
+            .unwrap();
+        for (refused, because) in [
+            (["finance", "hr"], changed),
+            (["finance", "finance"], "Duplicate value"),
+        ] {
+            let (code, message) = refusal(
+                api.patch(name, &PatchParams::default(), &tags(&refused))
+                    .await,
+            );
+            assert_eq!(code, 422, "{field} {refused:?}");
+            assert!(message.contains(because), "{field} {refused:?}: {message}");
+        }
+    }
+    let (code, message) = refusal(
+        cluster
+            .api::<User>()
+            .create(
+                &PostParams::default(),
+                &cluster.here(&user("dee", &["finance", "finance"])),
+            )
+            .await,
+    );
+    assert_eq!(code, 422);
+    assert!(message.contains("Duplicate value"), "{message}");
+
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     let cluster = Cluster::connect().await;
     cluster.until_collector_tracks_sessions().await;
