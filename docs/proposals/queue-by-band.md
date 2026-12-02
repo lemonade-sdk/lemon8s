@@ -73,7 +73,7 @@ Published agent sessions are far sparser than that load: in FreeInference, user 
 
 ## Open questions
 
-- **Usage counts.** Fairness in tokens needs the engine's counts, and Lemonade's Messages route reports 0 for every count in llama.cpp streams until it asks llama-server for usage, a two-line change upstream ([design.md](../design.md#claude-codes-settings-planned)).
+- **Usage counts.** Fairness in tokens needs the engine's counts, and Lemonade's Messages route reports 0 for every count in llama.cpp streams until it asks llama-server for usage, a two-line change upstream ([design.md](../design.md#claude-codes-settings-on-main)).
 - **The parameters.** The kept slot, the agent floor, and the token weights rest on the prototype's few runs under a saturating load, until a measurement under real agent load retunes them.
 
 ## What brings it in

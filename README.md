@@ -14,9 +14,9 @@ Goal: one private AI endpoint for your team, with the easy deployment of Lemonad
 
 Today lemon8s runs [Lemonade](https://github.com/lemonade-sdk/lemonade)'s server on Kubernetes, on one host. People and their AI agents connect with any OpenAI-compatible app and an API key. With its gateway, which you build from this repository until the first release publishes its image, each person gets a key of their own over HTTPS, and conversations with different tags of data run on different engines. Lemonade serves models from a GPU, through Vulkan, ROCm, or CUDA, from an NPU, or from the CPU, and lemon8s aims to run wherever Lemonade does. So far it's tested with [K3s](https://k3s.io), a lightweight Kubernetes, on a Strix Halo (Ryzen AI Max+ 395), with Lemonade's Vulkan, ROCm, and CPU backends.
 
-The first release adds hosted agents. Each person gets a workspace in their browser, hosted by [Coder](https://coder.com) in a locked-down pod, where an agent such as Claude Code runs. Every model call goes through the gateway to Lemonade on the host's GPU: no cloud model is called, and the workspace reaches only the gateway, Coder, and cluster DNS. Lemonade itself never reaches the internet: a separate job downloads its models.
+lemon8s also hosts agents. Each person gets a workspace in their browser, hosted by [Coder](https://coder.com) in a locked-down pod, where an agent such as Claude Code runs. Every model call goes through the gateway to Lemonade on the host's GPU: no cloud model is called, and the workspace reaches only the gateway, Coder, and cluster DNS. Lemonade itself never reaches the internet: a separate job downloads its models.
 
-After that, the [roadmap](ROADMAP.md) plans answers that stop as soon as their key, their person's clearance, or their engine no longer allows them; more hosts behind the same URL; agents in microVMs; and NPUs as well as GPUs.
+After the first release, the [roadmap](ROADMAP.md) plans answers that stop as soon as their key, their person's clearance, or their engine no longer allows them; more hosts behind the same URL; agents in microVMs; and NPUs as well as GPUs.
 
 ## Try it
 

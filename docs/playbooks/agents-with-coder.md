@@ -39,7 +39,29 @@ Give `--distribution` your distribution: `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`
 
 Then sign in to Coder's dashboard, at the address the script prints, as `ana@example.com`, with the password in `.demo/coder-password`, and open Claude Code in the `demo` workspace. The port-forward runs in the background until the host restarts or you end it; the script starts it again, on another port. To reach the dashboard from another computer, forward the port over SSH, as the playbook's [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does. To serve it to a team, give Coder an HTTPS address of its own, as Coder's [Kubernetes guide](https://coder.com/docs/install/kubernetes) shows.
 
-Qwen3-0.6B answers, but it's too small for real work. For a model that calls tools well, on a GPU, change the model in `demo.yaml`, with its pins, as [Declare models](lemonade-on-kubernetes.md#declare-models) says, and its engine's `ctxSize`, then run the script again. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more. A later turn reuses the engine's prompt cache for the conversation so far, while the conversation holds one of the engine's `engineParallel` slots: on a Strix Halo's CPU, with the demo's engine, Claude Code's first request through the gateway processed 9,459 tokens in 14.8 seconds, and the same request again processed 1. With more people taking turns than the engine has slots, a turn processes its whole conversation again. People with the same tags share the cache, with what that lets them infer, as the [gateway's playbook](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) says.
+Qwen3-0.6B answers, but it's too small for real work. On a host with a GPU, use Qwen3.6-35B-A3B: on a Strix Halo's GPU, it passed 15 of 15 small Claude Code tasks, the most of four models measured ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-passed-15-of-15-claude-code-tasks-the-most-of-four-models-and-kept-a-planted-code-through-compaction)). Install lemon8s on the GPU as the README does, then put these entries in place of `models` and `engines` in `demo.yaml`, and run the script again, which downloads the model's 23.3 GB within its 30-minute timeout:
+
+```yaml
+models:
+  - name: Qwen3.6-35B-A3B
+    recipe: llamacpp
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+        files:
+          Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf: "707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450"
+      mmproj:
+        checkpoint: unsloth/Qwen3.6-35B-A3B-GGUF:mmproj-F16.gguf
+        files:
+          mmproj-F16.gguf: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
+engines:
+  - name: agents
+    model: Qwen3.6-35B-A3B
+    tags: []
+    ctxSize: 32768
+```
+
+For another model, take its pins as [Declare models](lemonade-on-kubernetes.md#declare-models) says. Claude Code's first request holds about 9,500 tokens of its own instructions and tools, so give the engine a `ctxSize` of 32,768 or more. At 24,576 tokens, Claude Code refused every prompt without sending it until `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096` was added to its environment, since it keeps room for its default output inside its context. A later turn reuses the engine's prompt cache for the conversation so far, while the conversation holds one of the engine's `engineParallel` slots: on a Strix Halo's CPU, with the demo's engine, Claude Code's first request through the gateway processed 9,459 tokens in 14.8 seconds, and the same request again processed 1. With more people taking turns than the engine has slots, a turn processes its whole conversation again. People with the same tags share the cache, with what that lets them infer, as the [gateway's playbook](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) says.
 
 ## Give a person an agent
 
@@ -90,7 +112,8 @@ Coder's registry modules that install an agent when the workspace starts need th
 - **Anthropic's terms set conditions:** Anthropic's [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) page sets conditions for running Claude Code in hosted sandboxes or other agent infrastructure, such as running the binary unmodified, as the Dockerfile does. Check that your use meets them before you offer it to your team.
 - **Agents share the host's kernel:** workspaces are plain containers, without root or capabilities, so a kernel exploit could escape one. They don't run in a user namespace either: the Terraform Kubernetes provider can't set `hostUsers: false` yet ([hashicorp/terraform-provider-kubernetes#2818](https://github.com/hashicorp/terraform-provider-kubernetes/issues/2818)).
 - **The person's key sits in the workspace's environment:** the agent, and anything it runs, can read it and use it from the workspace, though only to reach the gateway with that key's tags. Anyone who can read Secrets in `agents` can read every person's key, and so can Coder's owners, who can open anyone's workspace unless `CODER_DISABLE_OWNER_WORKSPACE_ACCESS` is set. Coder's own token for the workspace is in its environment too; the template limits it, so it can't fetch the person's Git SSH key or tokens from Coder.
-- **Claude Code's token counts read 0:** Lemonade's Messages API reports no usage, so the counts Claude Code shows are 0. It estimates its context itself, though: with `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the engine's context, it refused an over-long prompt and started compacting on its own. The 0.6B test model returned an empty summary when it compacted; whether a model large enough for real work writes a usable one is untested.
+- **Claude Code's token counts read 0:** Lemonade's Messages API reports no usage, so the counts Claude Code shows are 0. It estimates its context itself, though: with `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the engine's context, it refused an over-long prompt and started compacting on its own. The 0.6B test model returned an empty summary when it compacted. On a Strix Halo's GPU, Qwen3.6-35B-A3B's summaries kept a code planted in the first file it read, and after compacting, it answered with that code from memory; Qwen3-Coder-30B-A3B kept it in 1 of 2 summaries and, asked for it, gave no answer, as [findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-passed-15-of-15-claude-code-tasks-the-most-of-four-models-and-kept-a-planted-code-through-compaction) shows.
+- **Some models worked outside the project:** on a Strix Halo's GPU, Qwen3-Coder-30B-A3B in 1 of 15 runs, and Qwen3-30B-A3B-Instruct-2507 in 5, opened or wrote files under the home folder instead of in the repository Claude Code was started in, then reported success; Qwen3.6-35B-A3B did so in none. There, the home folder and the repository were separate directories. In a workspace, projects sit inside the home folder, and that wasn't tested.
 - **A closed key's current answer finishes:** closing a key refuses its new requests at once, but an answer already streaming runs to its end, as the playbook's gateway section says.
 - **The home folder's size isn't enforced** on K3s's default storage, as for Lemonade's models, so an agent can fill the host's disk.
 

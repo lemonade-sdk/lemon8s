@@ -4,7 +4,7 @@ Status: on the [roadmap](../../ROADMAP.md#agents-in-firecracker-microvms), not b
 
 ## The problem
 
-In the first release, a hosted agent runs in a hardened container ([design.md](../design.md#the-hardened-workspace-pod-planned)). Two risks remain:
+In the first release, a hosted agent runs in a hardened container ([design.md](../design.md#the-hardened-workspace-pod-on-main)). Two risks remain:
 
 - **The agent shares the host's kernel.** A container escape reaches the host, its Secrets, the cluster's database, and the gateway's CA.
 - **The key sits in the agent's container.** A steered agent can read it and use it until it expires, though it can only reach the gateway, Coder, and DNS.
