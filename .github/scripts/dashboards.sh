@@ -31,8 +31,9 @@ while IFS=$'\t' read -r panel query; do
       answered=true
       break
     fi
-    # A runner has no AMD GPU, so node-exporter's drm collector and Lemonade find none to report, and no sensors for hwmon's.
-    if [[ $query =~ node_drm_|node_hwmon_|lemonade_vram_used_gb ]] && jq -e '.status == "success"' <<< "$answer" >/dev/null; then
+    # A runner has no AMD GPU, so node-exporter's drm collector and Lemonade find none to report, and no sensors for hwmon's;
+    # and a healthy cluster has no container waiting.
+    if [[ $query =~ node_drm_|node_hwmon_|lemonade_vram_used_gb|kube_pod_container_status_waiting_reason ]] && jq -e '.status == "success"' <<< "$answer" >/dev/null; then
       answered=true
       break
     fi

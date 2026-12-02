@@ -161,6 +161,180 @@ spec:
                 spec:
                   query: 'max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names)'
                   seriesNameFormat: "{{instance}} {{chip_name}} W"
+    nodes-ready:
+      kind: Panel
+      spec:
+        display:
+          name: Nodes ready
+          description: Whether each node is Ready, at 1, from kube-state-metrics.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+              max: 1
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (node) (kube_node_status_condition{condition="Ready", status="true"})'
+                  seriesNameFormat: "{{node}}"
+    engines-ready:
+      kind: Panel
+      spec:
+        display:
+          name: Engines ready
+          description: "Whether control finds each engine ready, at 1, by its ModelDeployment's Ready condition, and the condition's reason: EngineReady, or why not, such as NodeNotReady or EndpointNotReady."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+              max: 1
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (modeldeployment, reason) (l8s_modeldeployment_condition{type="Ready"})'
+                  seriesNameFormat: "{{modeldeployment}} {{reason}}"
+    pods-not-ready:
+      kind: Panel
+      spec:
+        display:
+          name: Pods not ready
+          description: "Pods running or pending in Lemonnetes's namespace and the monitoring stack's that aren't Ready, at 1, and the reason each waiting container gives, such as CrashLoopBackOff or ImagePullBackOff."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (namespace, pod) (kube_pod_status_ready{condition="false"}) * on (namespace, pod) max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running|Unknown"})'
+                  seriesNameFormat: "{{namespace}}/{{pod}} not ready"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason)
+                  seriesNameFormat: "{{namespace}}/{{pod}} {{reason}}"
+    restarts:
+      kind: Panel
+      spec:
+        display:
+          name: Restarts
+          description: Container restarts in each pod over the last hour.
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]))
+                  seriesNameFormat: "{{namespace}}/{{pod}}"
+    download:
+      kind: Panel
+      spec:
+        display:
+          name: Model download
+          description: "The download Job's pods: running, succeeded, or failed. It runs at each install and upgrade, while Lemonade is stopped."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (job_name) (kube_job_status_active{job_name=~".+-download"})'
+                  seriesNameFormat: "{{job_name}} running"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (job_name) (kube_job_status_succeeded{job_name=~".+-download"})'
+                  seriesNameFormat: "{{job_name}} succeeded"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: 'max by (job_name) (kube_job_status_failed{job_name=~".+-download"})'
+                  seriesNameFormat: "{{job_name}} failed"
+    people:
+      kind: Panel
+      spec:
+        display:
+          name: Users and sessions
+          description: "The Users and the sessions, open or not yet ended, that control knows, as counts."
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            legend:
+              mode: list
+              position: bottom
+            yAxis:
+              format:
+                unit: decimal
+              min: 0
+        queries:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (namespace) (l8s_users)
+                  seriesNameFormat: "{{namespace}} Users"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: max by (namespace) (l8s_sessions)
+                  seriesNameFormat: "{{namespace}} sessions"
     tokens:
       kind: Panel
       spec:
@@ -474,6 +648,49 @@ spec:
             height: 8
             content:
               "$ref": "#/spec/panels/power"
+    - kind: Grid
+      spec:
+        display:
+          title: Cluster
+          collapse:
+            open: true
+        items:
+          - x: 0
+            y: 0
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/nodes-ready"
+          - x: 12
+            y: 0
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/engines-ready"
+          - x: 0
+            y: 8
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/pods-not-ready"
+          - x: 12
+            y: 8
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/restarts"
+          - x: 0
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/download"
+          - x: 12
+            y: 16
+            width: 12
+            height: 8
+            content:
+              "$ref": "#/spec/panels/people"
     - kind: Grid
       spec:
         display:

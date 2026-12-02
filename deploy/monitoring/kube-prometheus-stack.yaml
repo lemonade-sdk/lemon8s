@@ -1,4 +1,5 @@
-# One Prometheus, its operator, and node-exporter on every host, for Lemonnetes's dashboard alone.
+# One Prometheus, its operator, node-exporter on every host, and kube-state-metrics, for
+# Lemonnetes's dashboard alone.
 defaultRules:
   create: false
 alertmanager:
@@ -6,7 +7,7 @@ alertmanager:
 grafana:
   enabled: false
 kubeStateMetrics:
-  enabled: false
+  enabled: true
 kubelet:
   enabled: false
 kubeApiServer:
@@ -84,6 +85,58 @@ prometheus-node-exporter:
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_node_name]
           targetLabel: instance
+kube-state-metrics:
+  # Nodes, and the pods, Jobs, and ModelDeployments of Lemonnetes's namespace and this one: no
+  # other namespace's, whose pod names, such as a workspace's, can name a person.
+  image:
+    sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+  namespaces: lemonade,monitoring
+  collectors:
+    - nodes
+    - pods
+    - jobs
+  rbac:
+    extraRules:
+      - apiGroups: [l8s.io]
+        resources: [modeldeployments]
+        verbs: [list, watch]
+  customResourceState:
+    enabled: true
+    config:
+      kind: CustomResourceStateMetrics
+      spec:
+        resources:
+          - groupVersionKind:
+              group: l8s.io
+              version: v1alpha1
+              kind: ModelDeployment
+            metricNamePrefix: l8s_modeldeployment
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              modeldeployment: [metadata, name]
+              node: [spec, node]
+            metrics:
+              - name: condition
+                help: Each condition control sets on a ModelDeployment, Accepted and Ready, with its reason, at 1 when True.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [status, conditions]
+                    labelsFromPath:
+                      type: [type]
+                      reason: [reason]
+                    valueFrom: [status]
+  networkPolicy:
+    enabled: true
+    egress:
+      - {}
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 8080
 extraManifests:
   # Only Prometheus reaches the operator, on its metrics port; with no webhooks, the API server needn't.
   - apiVersion: networking.k8s.io/v1
