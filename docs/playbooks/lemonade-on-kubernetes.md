@@ -235,7 +235,22 @@ The gateway serves HTTPS on port 13308 to apps on any computer that reaches the 
    | kind | cloud-provider-kind |
    | minikube | `minikube tunnel` |
 
-   The certificate comes from cert-manager if it's installed, otherwise from the chart. With cert-manager, a CA of the install's own signs it, and that CA may vouch only for the gateway's names and addresses. Without it, the chart makes a self-signed certificate, with no CA at all, and keeps it across upgrades and uninstalls in the `lemonade-gateway-tls` Secret. Either way, when `tls.dnsNames` or `tls.ipAddresses` change, apps must trust the new CA or certificate; the chart's own certificate is also replaced a month before it expires, about every two years. To keep the choice from changing when cert-manager comes or goes, set `tls.source` to `cert-manager` or `chart`. To use a certificate of your own, set `tls.existingSecret` to a `kubernetes.io/tls` Secret with `ca.crt`. GitOps tools such as Argo CD render the chart without reading the cluster, so with them set `tls.source` to `cert-manager` or `existing`, never the chart's own certificate, which they'd make again at each render, and set `node`, the addresses apps use, and `gateway.apiServer` to the API server's addresses and ports from `kubectl get endpointslice -n default kubernetes`.
+   The certificate comes from cert-manager if it's installed, otherwise from the chart. Either way, when its names or addresses change, apps must trust the new CA or certificate.
+
+   - **The chart's own certificate** is self-signed, with no CA at all, and stays across upgrades and uninstalls in the `lemonade-gateway-tls` Secret. It lasts 825 days, and the chart replaces it only at an install or upgrade from its day 795 on, so run an upgrade between days 795 and 825, before it expires; a rollback reapplies the old certificate. These print when it expires, and the time from which an upgrade replaces it:
+
+     ```bash
+     kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
+     date -d @"$(kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.metadata.annotations.l8s\.io/renew-after}')"
+     ```
+
+   - **With cert-manager,** a CA of the install's own signs the certificate, and that CA may vouch only for the gateway's names and addresses. cert-manager renews the certificate, and the gateway reads its files again every 30 seconds, so apps notice only a new CA. This prints when the CA, which apps trust, expires:
+
+     ```bash
+     kubectl -n lemonade get secret lemonade-gateway-ca -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -enddate
+     ```
+
+   To keep the choice from changing when cert-manager comes or goes, set `tls.source` to `cert-manager` or `chart`. To use a certificate of your own, set `tls.existingSecret` to a `kubernetes.io/tls` Secret with `ca.crt`. GitOps tools such as Argo CD render the chart without reading the cluster, so with them set `tls.source` to `cert-manager` or `existing`, never the chart's own certificate, which they'd make again at each render, and set `node`, the addresses apps use, and `gateway.apiServer` to the API server's addresses and ports from `kubectl get endpointslice -n default kubernetes`.
 
 4. Give each person a User with the tags they're cleared for. Deleting a User closes all their keys.
 
@@ -373,6 +388,8 @@ Without the Prometheus Operator, admit your scraper with a NetworkPolicy like th
 | 502, 504 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated` | Lemonade stopped or hung; `kubectl -n lemonade logs deploy/lemonade` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key or didn't know the engine: restart the gateway after replacing Lemonade's keys, and check `kubectl -n lemonade logs deploy/lemonade-gateway` |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or the gateway is starting or stopped; `kubectl -n lemonade get modeldeployments` shows each engine's `Ready` and why |
+
+**Apps fail with an expired certificate.** The chart's own certificate lasts 825 days, and only an install or upgrade from its day 795 on replaces it; a rollback reapplies the old one. Check its dates as step 3 of [Give each person a key](#give-each-person-a-key) shows, upgrade with `helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values`, and give apps the new certificate, as step 6 does.
 
 **The pod stays Pending.** `kubectl -n lemonade describe pod` shows why. `Insufficient amd.com/gpu` means no device plugin offers the GPU: check that it runs, with `kubectl -n kube-system get pods`, and that the node offers it, with `kubectl get node -o jsonpath='{.items[0].status.allocatable}'`.
 
