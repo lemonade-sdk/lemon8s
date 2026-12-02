@@ -116,7 +116,8 @@ kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
-  openssl rand -hex 16 | jq -R -b '{apiVersion: "v1", kind: "Secret", metadata: {name: "coder-db"},
+  # Windows' openssl ends its line with CRLF, and a CR in the URL keeps Coder from starting.
+  openssl rand -hex 16 | tr -d '\r' | jq -R -b '{apiVersion: "v1", kind: "Secret", metadata: {name: "coder-db"},
     stringData: {password: ., url: "postgres://coder:\(.)@postgres:5432/coder?sslmode=disable"}}' | kubectl -n coder create -f -
 fi
 kubectl apply -f deploy/coder/postgres.yaml
@@ -164,7 +165,7 @@ else
   kubectl get --raw "$coder_service/bin/coder-linux-amd64" > "$coder"
   chmod +x "$coder"
 fi
-[ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 > .demo/coder-password)
+[ -f .demo/coder-password ] || (umask 077 && openssl rand -hex 16 | tr -d '\r' > .demo/coder-password)
 # On every run, since each run's port-forward has a new port, and the CLI would send its saved session to the old one.
 if curl -sf "$url/api/v2/users/first" > /dev/null; then
   token=$(printf '{"email": "ana@example.com", "password": "%s"}' "$(cat .demo/coder-password)" |
