@@ -282,7 +282,7 @@ Lemonnetes aims to run on any host Lemonade serves from, with a GPU, an NPU, or 
 - **What it is:** authenticated registry reads for private and gated models, and a revision pin in Lemonade's model definition.
 - **Why:** the first release serves public models, as its download Job holds no Hugging Face token, and Lemonade checks a download against Hugging Face's listing at download time ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.48.3/src/cpp/server/model_registry.cpp#L379-L441)), with no revision an operator can fix in 2026.48.3.
 - **Evidence:** design analysis. Lemonade's main branch specifies a pinned revision in its model management; whether a model's registration can set it isn't checked.
-- **Brought in by:** models distributed as images, a team with private or gated models, and Lemonade accepting a revision pin.
+- **Brought in by:** a team with private or gated models, and Lemonade accepting a revision pin.
 
 ### Verified engine builds and a signed Lemonade image
 
