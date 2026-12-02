@@ -1,7 +1,7 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -50,9 +50,8 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Requests that may wait for an engine, beyond those it works on, until P5c's queue.
 const ENGINE_WAITING: usize = 32;
-/// Sessions whose last engine the gateway keeps before it forgets those idle for `STICKY_FOR`.
+/// Sessions whose last engine the gateway keeps; past this, it forgets the least recently used.
 const STICKY_SESSIONS: usize = 1024;
-const STICKY_FOR: Duration = Duration::from_secs(3600);
 
 /// Told once whether an engine's answer was whole.
 type End = Box<dyn FnOnce(bool) + Send + Sync>;
@@ -70,8 +69,53 @@ pub struct Gateway {
     engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,
-    /// Each session's last engine, and when it last sent there, so its prompt cache stays warm.
-    sticky: Mutex<HashMap<String, (String, Instant)>>,
+    /// Each session's last engine, so its prompt cache stays warm.
+    sticky: Mutex<Sticky>,
+}
+
+/// Each session's last engine, with the order sessions last used theirs in, for forgetting the
+/// least recently used without scanning on every request.
+#[derive(Default)]
+struct Sticky {
+    /// By session: the engine, and the use that recorded it.
+    engines: HashMap<String, (String, u64)>,
+    /// Uses, oldest first; a use that a later one of its session replaced is skipped.
+    uses: VecDeque<(String, u64)>,
+    next: u64,
+}
+
+impl Sticky {
+    fn engine(&self, session: &str) -> Option<&String> {
+        self.engines.get(session).map(|(deployment, _)| deployment)
+    }
+
+    /// Records `deployment` as `session`'s engine, forgetting the least recently used sessions
+    /// beyond `limit`.
+    fn remember(&mut self, session: String, deployment: String, limit: usize) {
+        let used = self.next;
+        self.next += 1;
+        self.engines.insert(session.clone(), (deployment, used));
+        self.uses.push_back((session, used));
+        while self.engines.len() > limit {
+            let Some((oldest, at)) = self.uses.pop_front() else {
+                break;
+            };
+            if self
+                .engines
+                .get(&oldest)
+                .is_some_and(|(_, last)| *last == at)
+            {
+                self.engines.remove(&oldest);
+            }
+        }
+        // Replaced uses pile up while no session is forgotten; dropping them every `limit` uses
+        // keeps the queue within twice the map.
+        if self.uses.len() > 2 * limit {
+            let engines = &self.engines;
+            self.uses
+                .retain(|(session, at)| engines.get(session).is_some_and(|(_, last)| last == at));
+        }
+    }
 }
 
 /// Admission to one engine: the first answers at once, the second those and the ones waiting.
@@ -196,11 +240,7 @@ impl Gateway {
     /// The session's last engine while it admits more, since it holds the session's prompt
     /// cache; otherwise the one with the most free slots, then the most free waiting places.
     fn choose(&self, session: &str, candidates: &[Candidate]) -> Option<Candidate> {
-        let stuck = self
-            .sticky
-            .lock()
-            .get(session)
-            .map(|(deployment, _)| deployment.clone());
+        let stuck = self.sticky.lock().engine(session).cloned();
         let engines = self.engines.lock();
         let room = |deployment: &str| {
             engines.get(deployment).map_or(
@@ -221,15 +261,10 @@ impl Gateway {
             .cloned()
     }
 
-    /// Records `deployment` as `session`'s engine, forgetting sessions idle for `STICKY_FOR` once
-    /// `STICKY_SESSIONS` are kept.
     fn remember(&self, session: String, deployment: String) {
-        let mut sticky = self.sticky.lock();
-        let now = Instant::now();
-        if sticky.len() >= STICKY_SESSIONS {
-            sticky.retain(|_, (_, last)| now.duration_since(*last) < STICKY_FOR);
-        }
-        sticky.insert(session, (deployment, now));
+        self.sticky
+            .lock()
+            .remember(session, deployment, STICKY_SESSIONS);
     }
 
     pub async fn handle<B>(
@@ -1156,6 +1191,24 @@ mod tests {
         let (call, on, socket) = chat_on(&gateway, &engines, KEY).await;
         assert_eq!(on, 0);
         answer(call, socket).await;
+    }
+
+    #[test]
+    fn the_sticky_map_forgets_the_least_recently_used_session_and_keeps_its_queue_bounded() {
+        let mut sticky = Sticky::default();
+        for session in ["a", "b", "c"] {
+            sticky.remember(session.to_owned(), format!("engine-{session}"), 3);
+        }
+        sticky.remember("a".to_owned(), "engine-a2".to_owned(), 3);
+        sticky.remember("d".to_owned(), "engine-d".to_owned(), 3);
+        assert_eq!(sticky.engine("b"), None, "b was the least recently used");
+        assert_eq!(sticky.engine("a").map(String::as_str), Some("engine-a2"));
+        assert_eq!(sticky.engine("c").map(String::as_str), Some("engine-c"));
+        for _ in 0..100 {
+            sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+        }
+        assert_eq!(sticky.engines.len(), 3);
+        assert!(sticky.uses.len() <= 6, "{}", sticky.uses.len());
     }
 
     #[tokio::test]
