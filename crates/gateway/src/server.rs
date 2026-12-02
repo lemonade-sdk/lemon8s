@@ -1404,6 +1404,7 @@ mod tests {
             for sample in [
                 r#"l8s_gateway_first_token_seconds_count{kind="agent"} 0"#,
                 r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
+                r#"l8s_gateway_first_token_seconds_bucket{le="2.0",kind="chat"} 0"#,
             ] {
                 assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
             }
@@ -1422,6 +1423,13 @@ mod tests {
                     engines,
                     "{sample}\n{text}"
                 );
+            }
+            let dashboard = include_str!("../../../deploy/chart/lemonnetes/files/dashboard.yaml");
+            for queried in dashboard
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .filter(|word| engines && word.starts_with("l8s_gateway_"))
+            {
+                assert!(text.contains(queried), "the dashboard queries {queried}");
             }
         }
     }
@@ -1497,6 +1505,21 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(body.to_vec()).unwrap();
+        // Checked first, and never printed, so a failure below can print the text.
+        let hash = String::from(KeyHash::of(KEY));
+        for (what, value) in [
+            ("a User's name", "ana"),
+            ("a key", KEY),
+            ("a key's hash", hash.as_str()),
+            ("a model's name", "Qwen3"),
+        ] {
+            let found = text.lines().position(|line| line.contains(value));
+            assert!(
+                found.is_none(),
+                "/metrics holds {what} on line {}",
+                found.map_or(0, |n| n + 1)
+            );
+        }
         for sample in [
             r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok"} 1"#,
             r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 1"#,
@@ -1513,16 +1536,6 @@ mod tests {
             "l8s_gateway_certificate_expiration_timestamp_seconds 4949673406",
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
-        }
-        let dashboard = include_str!("../../../deploy/chart/lemonnetes/files/dashboard.yaml");
-        for queried in dashboard
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .filter(|word| word.starts_with("l8s_gateway_"))
-        {
-            assert!(text.contains(queried), "the dashboard queries {queried}");
-        }
-        for secret in ["ana", KEY, &String::from(KeyHash::of(KEY)), "Qwen3"] {
-            assert!(!text.contains(secret), "{secret}\n{text}");
         }
     }
 
