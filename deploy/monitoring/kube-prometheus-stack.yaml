@@ -82,3 +82,22 @@ prometheus-node-exporter:
       relabelings:
         - sourceLabels: [__meta_kubernetes_pod_node_name]
           targetLabel: instance
+extraManifests:
+  # Only Prometheus reaches the operator, on its metrics port; with no webhooks, the API server needn't.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: kube-prometheus-stack-operator
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: prometheus
+          ports:
+            - port: 8080
