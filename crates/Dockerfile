@@ -39,7 +39,8 @@ ARG TARGETARCH
 RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
     rustup target add "$target"; \
     cargo auditable zigbuild --release --locked --target "$target" -p gateway; \
-    cp "target/$target/release/lemon3s-gateway" /
+    cp "target/$target/release/lemon3s-gateway" /; \
+    touch -d @0 /lemon3s-gateway
 
 # Linked statically with musl, so it runs on any distribution.
 FROM zigbuild AS build-cli
@@ -94,16 +95,19 @@ RUN tar -xzf /tmp/about.tar.gz -C /usr/local/bin --strip-components=1 --wildcard
     rm /tmp/about.tar.gz
 WORKDIR /src
 COPY . .
-RUN mkdir /about; \
+RUN mkdir /about /licenses; \
     cp about.hbs /about/; \
     sed '1,/<body>/d; /<\/body>/,$d' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" > /about/rust-library.hbs; \
-    cargo about generate --fail --locked --name about -o /NOTICES.html /about
+    cargo about generate --fail --locked --name about -o /licenses/NOTICES.html /about; \
+    touch -d @0 /licenses /licenses/NOTICES.html
 
 FROM scratch AS notices
-COPY --from=build-notices /NOTICES.html /NOTICES.html
+COPY --from=build-notices /licenses/NOTICES.html /NOTICES.html
 
+# Its files carry a fixed time, which rewrite-timestamp keeps: BuildKit reuses a layer by its files' contents, so
+# a layer cached from another commit's build must match one built at this commit's SOURCE_DATE_EPOCH.
 FROM scratch
 COPY --from=build /lemon3s-gateway /lemon3s-gateway
-COPY --from=build-notices /NOTICES.html /licenses/NOTICES.html
+COPY --from=build-notices /licenses /licenses
 USER 10002:10002
 ENTRYPOINT ["/lemon3s-gateway"]
