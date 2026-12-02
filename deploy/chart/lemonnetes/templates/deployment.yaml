@@ -82,6 +82,13 @@ spec:
               set -eu
               {{- /* No core dump, of Lemonade or an engine it starts, holds a prompt. */}}
               ulimit -c 0
+              scope=/proc/sys/kernel/yama/ptrace_scope
+              if [ ! -e "$scope" ]; then
+                echo "l8s: the host's kernel has no Yama, so nothing stops one engine from reading another's memory through ptrace"
+              elif [ "$(cat "$scope")" = 0 ]; then
+                echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, as the README says; at 0, one engine can read another's memory through ptrace"
+                exit 1
+              fi
               {{- include "l8s.offline" . | nindent 14 }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:
