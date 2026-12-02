@@ -70,5 +70,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Lemonade's, from `kubectl -n lemonade logs deploy/lemonade`; the download Job's, from `kubectl -n lemonade logs job/lemonade-download`; and the gateway's, from `kubectl -n lemonade logs deploy/lemonade-gateway`. Remove API keys and conversation content first, here and in the steps above.
+      description: With your namespace and release name in place of `lemonade`, Lemonade's, including the containers that download and check its models, from `kubectl -n lemonade logs deploy/lemonade --all-containers --prefix`; a download Job's, if `kubectl -n lemonade get jobs` lists one, from `kubectl -n lemonade logs job/lemonade-download`; and, with the gateway on, the gateway's, from `kubectl -n lemonade logs deploy/lemonade-gateway`. Remove API keys and conversation content first, here and in the steps above.
       render: text
