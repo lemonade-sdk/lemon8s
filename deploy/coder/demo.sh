@@ -109,7 +109,8 @@ kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
 
 echo "== The gateway's certificate for workspaces, and a key for ana"
-kubectl -n lemonade get secret lemonade-gateway-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon8s-ca.pem
+tls=$(kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
+kubectl -n lemonade get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/lemon8s-ca.pem
 kubectl -n agents create configmap lemon8s-ca --from-file=ca.crt=.demo/lemon8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n lemonade get users.lemon8s.io ana >/dev/null 2>&1 || kubectl -n lemonade apply -f - <<'EOF'
 apiVersion: lemon8s.io/v1alpha1
