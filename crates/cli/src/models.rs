@@ -260,7 +260,6 @@ mod tests {
                 chart: Some("deploy/chart/lemonnetes".to_owned()),
                 ..Flags::default()
             },
-            |_| None,
             File::default(),
             Dirs {
                 config: PathBuf::from("/home/ana/.config/l8s"),
@@ -283,7 +282,6 @@ mod tests {
                 chart: Some(chart.display().to_string()),
                 ..Flags::default()
             },
-            |_| None,
             File::default(),
             Dirs {
                 config: PathBuf::new(),

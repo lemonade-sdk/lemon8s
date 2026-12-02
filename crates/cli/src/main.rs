@@ -37,7 +37,7 @@ use crate::status::{Part, Shell};
     name = "l8s",
     version,
     about = "Install Lemonnetes, and manage its models, people, and keys",
-    after_help = "Each flag overrides its L8S_* variable, such as L8S_NAMESPACE, which overrides l8s's config.json, which l8s install writes. L8S_HELM names Helm, and L8S_KEY holds the key l8s env prints."
+    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
 )]
 struct Cli {
     #[command(flatten)]
@@ -49,16 +49,22 @@ struct Cli {
 #[derive(Args)]
 struct Global {
     /// The install's namespace [default: lemonade].
-    #[arg(long, short = 'n', global = true, display_order = 100)]
+    #[arg(
+        long,
+        short = 'n',
+        global = true,
+        display_order = 100,
+        env = "L8S_NAMESPACE"
+    )]
     namespace: Option<String>,
     /// The install's Helm release [default: lemonade].
-    #[arg(long, global = true, display_order = 100)]
+    #[arg(long, global = true, display_order = 100, env = "L8S_RELEASE")]
     release: Option<String>,
     /// The kubeconfig [default: KUBECONFIG's, or ~/.kube/config].
-    #[arg(long, global = true, display_order = 100)]
+    #[arg(long, global = true, display_order = 100, env = "L8S_KUBECONFIG")]
     kubeconfig: Option<PathBuf>,
     /// The kubeconfig's context [default: its current one].
-    #[arg(long, global = true, display_order = 100)]
+    #[arg(long, global = true, display_order = 100, env = "L8S_CONTEXT")]
     context: Option<String>,
     /// Print what would change, and change nothing.
     #[arg(long, global = true, display_order = 100)]
@@ -66,13 +72,16 @@ struct Global {
 }
 
 #[derive(Args)]
-struct Chart {
+struct ChartArgs {
     /// The chart: deploy/chart/lemonnetes in a clone of the repository, or a released one.
-    #[arg(long)]
+    #[arg(long, env = "L8S_CHART")]
     chart: Option<String>,
     /// The chart's version, for a released one.
-    #[arg(long)]
+    #[arg(long, env = "L8S_CHART_VERSION")]
     version: Option<String>,
+    /// Helm [default: helm].
+    #[arg(long, env = "L8S_HELM")]
+    helm: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -81,7 +90,7 @@ enum Command {
     /// Desktop on Windows.
     Install {
         #[command(flatten)]
-        chart: Chart,
+        chart: ChartArgs,
         /// A model from the chart's catalog to serve; give it again for more.
         #[arg(long = "model", value_name = "NAME")]
         models: Vec<String>,
@@ -124,10 +133,10 @@ enum Command {
         #[arg(long, help = "A file holding the key [default: the key in L8S_KEY]")]
         key_file: Option<PathBuf>,
         /// The gateway's URL [default: its Service's].
-        #[arg(long)]
+        #[arg(long, env = "L8S_GATEWAY_URL")]
         gateway_url: Option<String>,
         /// The certificate apps trust [default: the gateway's, saved in l8s's directory].
-        #[arg(long)]
+        #[arg(long, env = "L8S_CA")]
         ca: Option<PathBuf>,
     },
     /// Serve the gateway at localhost, through the API server, until interrupted.
@@ -156,12 +165,12 @@ enum ModelsCommand {
     /// List the chart's catalog, and which models the install declares and serves.
     List {
         #[command(flatten)]
-        chart: Chart,
+        chart: ChartArgs,
     },
     /// Declare models from the catalog, and download them; Lemonade stops meanwhile.
     Add {
         #[command(flatten)]
-        chart: Chart,
+        chart: ChartArgs,
         #[arg(required = true)]
         names: Vec<String>,
     },
@@ -194,10 +203,16 @@ enum UserCommand {
 #[derive(Args)]
 struct Key {
     /// The user to act as [default: the one l8s install recorded].
-    #[arg(long = "as", global = true, value_name = "USER")]
+    #[arg(long = "as", global = true, value_name = "USER", env = "L8S_AS")]
     as_user: Option<String>,
     /// A group to act in, such as l8s:operators; give it again for more.
-    #[arg(long = "as-group", global = true, value_name = "GROUP")]
+    #[arg(
+        long = "as-group",
+        global = true,
+        value_name = "GROUP",
+        env = "L8S_AS_GROUPS",
+        value_delimiter = ','
+    )]
     as_groups: Vec<String>,
     #[command(subcommand)]
     command: KeyCommand,
@@ -326,6 +341,7 @@ impl Command {
             | Command::Models(ModelsCommand::List { chart } | ModelsCommand::Add { chart, .. }) => {
                 flags.chart.clone_from(&chart.chart);
                 flags.chart_version.clone_from(&chart.version);
+                flags.helm.clone_from(&chart.helm);
             }
             Command::Env {
                 gateway_url, ca, ..

@@ -366,7 +366,7 @@ pub async fn env(
                 .trim()
                 .to_owned(),
         ),
-        None => settings.key.clone(),
+        None => std::env::var("L8S_KEY").ok().filter(|k| !k.is_empty()),
     };
     let ca = ca.display().to_string();
     let mut out = shell.set("OPENAI_BASE_URL", &url);

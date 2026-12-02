@@ -351,7 +351,6 @@ mod tests {
     fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
         Settings::resolve(
             flags,
-            |_| None,
             File::default(),
             Dirs {
                 config: PathBuf::from(config),
