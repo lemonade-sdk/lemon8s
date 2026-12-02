@@ -98,6 +98,34 @@ struct Counts {
     output: Option<u64>,
 }
 
+/// What a streamed event says of the output it carries, in the shapes of chat completions, the
+/// Responses API, and the Messages API; every other field is skipped unread.
+#[derive(Deserialize)]
+struct Generated {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    choices: Option<Vec<Choice>>,
+    item: Option<Item>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    delta: Option<Delta>,
+}
+
+#[derive(Deserialize)]
+struct Delta {
+    content: Option<String>,
+    reasoning_content: Option<String>,
+    tool_calls: Option<Vec<IgnoredAny>>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
 /// An object's top-level fields, or why they were refused.
 struct TopLevel<'a>(Result<Vec<(String, &'a RawValue)>, Refusal>);
 
@@ -376,6 +404,44 @@ pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
         })
         .collect();
     (!set.is_empty()).then(|| object(&fields, &set))
+}
+
+/// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
+/// ping: a chat completion chunk with content, reasoning, or tool calls; a Responses API text,
+/// reasoning, or function call's arguments delta, or a function call added; or a Messages API
+/// content block delta.
+pub fn carries_output(event: &[u8]) -> bool {
+    let Ok(event) = serde_json::from_slice::<Generated>(event) else {
+        return false;
+    };
+    let chunk = event
+        .choices
+        .iter()
+        .flatten()
+        .filter_map(|choice| choice.delta.as_ref())
+        .any(|delta| {
+            delta.content.as_ref().is_some_and(|text| !text.is_empty())
+                || delta
+                    .reasoning_content
+                    .as_ref()
+                    .is_some_and(|text| !text.is_empty())
+                || delta
+                    .tool_calls
+                    .as_ref()
+                    .is_some_and(|calls| !calls.is_empty())
+        });
+    let item = event.item.and_then(|item| item.kind);
+    chunk
+        || match event.kind.as_deref() {
+            Some(
+                "response.output_text.delta"
+                | "response.reasoning_text.delta"
+                | "response.function_call_arguments.delta"
+                | "content_block_delta",
+            ) => true,
+            Some("response.output_item.added") => item.as_deref() == Some("function_call"),
+            _ => false,
+        }
 }
 
 /// The usage an answer, or one streamed event's data, reports: its own, or that of the `message`
@@ -682,5 +748,65 @@ mod tests {
         stream.update(counts(Some(12), Some(1)).unwrap());
         stream.update(counts(None, Some(7)).unwrap());
         assert_eq!(Some(stream), counts(Some(12), Some(7)));
+    }
+
+    #[test]
+    fn only_an_event_with_generated_output_carries_it() {
+        for (event, output) in [
+            (
+                r#"{"choices":[{"index":0,"delta":{"content":"The"}}]}"#,
+                true,
+            ),
+            (
+                r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}"#,
+                true,
+            ),
+            (
+                r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls"}}]}}]}"#,
+                true,
+            ),
+            (
+                r#"{"type":"response.output_text.delta","delta":"The"}"#,
+                true,
+            ),
+            (
+                r#"{"type":"response.function_call_arguments.delta","delta":"{"}"#,
+                true,
+            ),
+            (
+                r#"{"type":"response.output_item.added","item":{"type":"function_call","name":"ls"}}"#,
+                true,
+            ),
+            (
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+                true,
+            ),
+            (
+                r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}"#,
+                false,
+            ),
+            (r#"{"choices":[{"index":0,"delta":{"content":""}}]}"#, false),
+            (r#"{"choices":[],"usage":{"prompt_tokens":5}}"#, false),
+            (
+                r#"{"type":"response.created","response":{"output":[]}}"#,
+                false,
+            ),
+            (
+                r#"{"type":"response.output_item.added","item":{"type":"message","content":[]}}"#,
+                false,
+            ),
+            (
+                r#"{"type":"message_start","message":{"content":[]}}"#,
+                false,
+            ),
+            (
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+                false,
+            ),
+            (r#"{"type":"ping"}"#, false),
+            ("[DONE]", false),
+        ] {
+            assert_eq!(carries_output(event.as_bytes()), output, "{event}");
+        }
     }
 }

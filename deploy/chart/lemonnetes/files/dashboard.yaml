@@ -576,7 +576,7 @@ spec:
       spec:
         display:
           name: Time to first token
-          description: "Through the gateway: from a request's arrival at the gateway to the first event of its streamed answer, for agents, whose requests offer tools, and for chat, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: from a request's arrival at the gateway to the first generated output of its streamed answer, for agents, whose requests offer tools, and for chat, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:

@@ -57,11 +57,11 @@ const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
 
-/// Whether a streamed answer was whole, the usage it reported, and when its first event went on.
+/// Whether a streamed answer was whole, the usage it reported, and when its first output went on.
 struct Ended {
     whole: bool,
     usage: Usage,
-    first_event: Option<Instant>,
+    first_output: Option<Instant>,
 }
 
 pub struct Gateway {
@@ -631,7 +631,7 @@ impl Gateway {
                 let _held = (admitted, running);
                 metrics.duration(route.as_str(), arrived.elapsed());
                 metrics.tokens(&deployment, ended.usage);
-                if let Some(first) = ended.first_event.filter(|_| succeeded) {
+                if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived);
                 }
                 let outcome = match (succeeded, ended.whole) {
@@ -710,8 +710,8 @@ struct Events {
     /// discarded, as the event stream format says.
     ended: bool,
     usage: Usage,
-    /// When the first `data` line went on.
-    first_event: Option<Instant>,
+    /// When the first event that carries generated output went on.
+    first_output: Option<Instant>,
 }
 
 impl Events {
@@ -749,7 +749,9 @@ impl Events {
             self.event = Some(self.event.unwrap_or(false) || ends);
         }
         if field == b"data" {
-            self.first_event.get_or_insert_with(Instant::now);
+            if self.first_output.is_none() && fields::carries_output(value) {
+                self.first_output = Some(Instant::now());
+            }
             if let Some(usage) = fields::usage(value) {
                 self.usage.update(usage);
             }
@@ -771,7 +773,7 @@ impl Events {
 }
 
 /// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
-/// client asked for. `end` learns, once, its usage, when its first event went on, and whether it
+/// client asked for. `end` learns, once, its usage, when its first output went on, and whether it
 /// was whole: yes at its end if its last event ends an answer; no otherwise, on an error, after
 /// `idle_timeout` of silence, or if the client went away first. With `ping`, a ping event goes out
 /// each `PING_EVERY` the engine is silent between events, though not as the engine's output.
@@ -798,7 +800,7 @@ impl<B> Tracked<B> {
                 event: None,
                 ended: false,
                 usage: Usage::default(),
-                first_event: None,
+                first_output: None,
             },
         }
     }
@@ -808,7 +810,7 @@ impl<B> Tracked<B> {
             end(Ended {
                 whole: whole && self.events.ended,
                 usage: self.events.usage,
-                first_event: self.events.first_event,
+                first_output: self.events.first_output,
             });
         }
     }
@@ -1462,7 +1464,7 @@ mod tests {
                 .body(Full::new(Bytes::from_static(body.as_bytes())))
                 .unwrap()
         };
-        let streamed = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"user.engine-finance\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        let streamed = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"user.engine-finance\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"42\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
         let whole = r#"{"model": "user.engine-finance", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}"#;
         let lemonade = tokio::spawn(async move {
             for answer in [
@@ -2270,36 +2272,51 @@ data: {"type":"message_start","message":{"content":[]}}
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_first_token_clock_starts_at_the_first_data_line_past_comments_and_pings() {
-        // As Lemonade streams the Responses API: a comment during prefill, then response.created.
-        let frames = stream::iter([Ok::<_, Infallible>(Frame::data(Bytes::from_static(
-            b": ping\n\n",
-        )))])
-        .chain(stream::once(async {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            Ok(Frame::data(Bytes::from_static(
-                b"event: response.created\ndata: {\"type\":\"response.created\"}\n\ndata: [DONE]\n\n",
-            )))
-        }));
-        let firsts = Arc::new(StdMutex::new(Vec::new()));
-        let seen = Arc::clone(&firsts);
-        let started = Instant::now();
-        let mut body = Tracked::new(
-            StreamBody::new(Box::pin(frames)),
-            Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.first_event)),
-            IDLE,
-            true,
-            "Qwen3-0.6B".to_owned(),
-        );
-        let mut pings = 0;
-        while let Some(frame) = body.frame().await {
-            pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
+    async fn the_first_token_clock_starts_at_the_first_generated_output_on_every_api() {
+        // Each API's events before any output, as if sent before prefill, then its first output.
+        for (early, output) in [
+            (
+                "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null}}]}\n\n",
+                "data: {\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The\"}}]}\n\ndata: [DONE]\n\n",
+            ),
+            (
+                "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"output\":[]}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"content\":[]}}\n\n",
+                "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"The\"}\n\ndata: [DONE]\n\n",
+            ),
+            (
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"content\":[]}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"The\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            ),
+        ] {
+            let frames =
+                stream::iter([early, ": ping\n\n"].map(|text| {
+                    Ok::<_, Infallible>(Frame::data(Bytes::from_static(text.as_bytes())))
+                }))
+                .chain(stream::once(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    Ok(Frame::data(Bytes::from_static(output.as_bytes())))
+                }));
+            let firsts = Arc::new(StdMutex::new(Vec::new()));
+            let seen = Arc::clone(&firsts);
+            let started = Instant::now();
+            let mut body = Tracked::new(
+                StreamBody::new(Box::pin(frames)),
+                Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.first_output)),
+                IDLE,
+                true,
+                "Qwen3-0.6B".to_owned(),
+            );
+            let mut pings = 0;
+            while let Some(frame) = body.frame().await {
+                pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
+            }
+            assert_eq!(pings, 1, "{early}");
+            assert_eq!(
+                *firsts.lock().unwrap(),
+                [Some(started + Duration::from_secs(2))],
+                "{early}"
+            );
         }
-        assert_eq!(pings, 1);
-        assert_eq!(
-            *firsts.lock().unwrap(),
-            [Some(started + Duration::from_secs(2))]
-        );
     }
 
     #[tokio::test(start_paused = true)]
