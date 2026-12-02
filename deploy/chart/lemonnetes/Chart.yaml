@@ -6,3 +6,8 @@ version: 0.1.0
 kubeVersion: ">=1.35.0-0"
 sources:
   - https://github.com/lemonade-sdk/lemonnetes
+dependencies:
+  - name: zot
+    version: 0.1.136
+    repository: https://zotregistry.dev/helm-charts
+    condition: zot.enabled

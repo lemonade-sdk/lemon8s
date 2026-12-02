@@ -5,6 +5,9 @@ gateway:
   apiServer: {cidrs: [192.0.2.1/32], ports: [6443]}
 registry:
   address: registry.example:30500
+  clients: [192.0.2.0/24]
+zot:
+  enabled: true
 hosts:
   - node: host-a
     devices: {amd.com/gpu: 1}

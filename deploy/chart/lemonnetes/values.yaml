@@ -64,6 +64,75 @@ hosts: []
 registry:
   # With hosts, the registry's address, host:port, as every node's registries.yaml names it.
   address: ""
+  # With zot, the addresses nodes pull from, such as the hosts' subnet: zot's NetworkPolicy
+  # admits them and the download Job, and nothing else.
+  clients: []
+
+# zot, the registry hosts pull images from, from its own chart: anyone it admits may pull, and
+# only the download Job may push, with a password the chart makes. Its certificate, for
+# registry.address and l8s-registry.<namespace>.svc, comes from the Secret l8s-registry-tls,
+# with tls.crt, tls.key, and ca.crt, which the playbook's "Several hosts" shows how to make. Set
+# nodeSelector to keep it on the server.
+zot:
+  enabled: false
+  fullnameOverride: l8s-registry
+  image:
+    repository: ghcr.io/project-zot/zot-minimal
+    tag: v2.1.23@sha256:59cb5740832970818903c5ce104425762664c7880835ee566506aad397cd3458
+  # The models and builds, kept across restarts.
+  persistence: true
+  pvc:
+    storage: 200Gi
+  # On the server's address only, where pulls keep the node's own address.
+  service:
+    type: NodePort
+    nodePort: 30500
+    externalTrafficPolicy: Local
+  httpGet:
+    scheme: HTTPS
+  mountConfig: true
+  configFiles:
+    config.json: |-
+      {
+        "distSpecVersion": "1.1.1",
+        "storage": {"rootDirectory": "/var/lib/registry", "dedupe": false, "gc": true},
+        "http": {
+          "address": "0.0.0.0",
+          "port": "5000",
+          "tls": {"cert": "/tls/tls.crt", "key": "/tls/tls.key"},
+          "auth": {"htpasswd": {"path": "/htpasswd/htpasswd"}},
+          "accessControl": {
+            "repositories": {
+              "**": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update"]}]
+              }
+            }
+          }
+        },
+        "log": {"level": "info"}
+      }
+  externalSecrets:
+    - secretName: l8s-registry-tls
+      mountPath: /tls
+    - secretName: l8s-registry-htpasswd
+      mountPath: /htpasswd
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  nodeSelector: {}
+  test:
+    enabled: false
 
 gateway:
   # Serve Lemonade through the gateway: HTTPS, a key per person, and engines by tags of data.
