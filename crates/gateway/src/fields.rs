@@ -51,12 +51,7 @@ const INPUT_ITEM_TYPES: [&str; 4] = [
 /// Messages API fields that clients such as Claude Code send and Lemonade doesn't apply to local
 /// models: dropped, so a relayed provider doesn't get them either. Each block and tool also loses
 /// its `cache_control`.
-const STRIPPED: [&str; 4] = [
-    "cache_control",
-    "thinking",
-    "metadata",
-    "context_management",
-];
+const STRIPPED: [&str; 3] = ["cache_control", "metadata", "context_management"];
 
 /// The Messages API's lists of objects, by their top-level field.
 const LISTS: [(&str, List); 3] = [
@@ -553,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn messages_go_to_the_engine_without_cache_hints_thinking_or_metadata() {
+    fn messages_go_to_the_engine_with_thinking_but_without_cache_hints_or_metadata() {
         let messages = sent(
             Route::Messages,
             &json!({
@@ -592,6 +587,7 @@ mod tests {
             json!({
                 "model": "user.engine",
                 "max_tokens": 64,
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
                 "system": [{"type": "text", "text": "Be brief."}],
                 "tools": [{
                     "name": "multiply",
