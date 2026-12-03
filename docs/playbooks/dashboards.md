@@ -1,6 +1,6 @@
 # Watch the hosts on a dashboard
 
-A dashboard shows each host's GPU, CPU, and memory, and what the gateway sends its engines: tokens per second, requests running and waiting, requests by tags and outcome, and time to first token, for agents and for chat. [Prometheus](https://prometheus.io) collects the numbers and [Perses](https://perses.dev) draws them, each installed from its own chart, with the values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, as the [playbook](lemonade-on-kubernetes.md#give-each-person-a-key-through-the-gateway) sets it up.
+A dashboard shows each host's GPU, CPU, and memory, and what the gateway sends its engines: tokens per second, requests running and waiting, requests by tags and outcome, and time to first token, for agents and for chat. [Prometheus](https://prometheus.io) collects the numbers and [Perses](https://perses.dev) draws them, each installed from its own chart, with the values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, which the chart runs by default, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) describes.
 
 ## Install Prometheus and Perses
 
@@ -25,11 +25,11 @@ Perses loads the dashboard within two minutes. Prometheus keeps 7 days of data, 
 kubectl -n monitoring port-forward svc/perses 8080
 ```
 
-Open <http://localhost:8080>, then the `lemonnetes` project and its `Lemonnetes` dashboard. NetworkPolicies keep every pod out of Perses, which runs any query it's given, so only someone who may port-forward in `monitoring` reads the graphs, and no one can change them from Perses. From another computer, forward the port over SSH, as [Reach it from another computer](lemonade-on-kubernetes.md#reach-it-from-another-computer) does.
+Open <http://localhost:8080>, then the `lemonnetes` project and its `Lemonnetes` dashboard. NetworkPolicies keep every pod out of Perses, which runs any query it's given, so only someone who may port-forward in `monitoring` reads the graphs, and no one can change them from Perses. From another computer, forward the port over SSH with `ssh -N -L 8080:localhost:8080 <you>@<host>`, then open <http://localhost:8080> there.
 
 ## On Windows
 
-The same commands work in [Rancher Desktop](lemonade-on-kubernetes.md#run-it-on-windows), in Git Bash or PowerShell. Lemonnetes runs on the CPU there, so the GPU graphs stay empty, and the host graphs show Rancher Desktop's WSL2 virtual machine, not all of Windows. In PowerShell, [Remove it](#remove-it) lists the Prometheus Operator's CRDs with `kubectl get crd -o name | Select-String monitoring.coreos.com`.
+The same commands work in Rancher Desktop, installed as the README's [Try it](../../README.md#try-it) shows, in Git Bash or PowerShell. Lemonnetes runs on the CPU there, so the GPU graphs stay empty, and the host graphs show Rancher Desktop's WSL2 virtual machine, not all of Windows. In PowerShell, [Remove it](#remove-it) lists the Prometheus Operator's CRDs with `kubectl get crd -o name | Select-String monitoring.coreos.com`.
 
 ## What each graph shows
 

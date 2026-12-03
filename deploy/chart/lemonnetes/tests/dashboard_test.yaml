@@ -21,6 +21,7 @@ tests:
 
   - it: makes no dashboard without the gateway, whose metrics it shows
     set:
+      gateway.enabled: false
       metrics.namespace: monitoring
       metrics.dashboard: true
     asserts:
