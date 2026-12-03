@@ -150,12 +150,17 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
 {{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
+{{- $serverArch := dig "metadata" "labels" "kubernetes.io/arch" "" (lookup "v1" "Node" "" .Values.node | default dict) }}
 {{- $nodes := dict }}
 {{- range .Values.hosts }}
 {{- if hasKey $nodes .node }}
 {{- fail (printf "hosts lists %s twice" .node) }}
 {{- end }}
 {{- $_ := set $nodes .node true }}
+{{- $arch := dig "metadata" "labels" "kubernetes.io/arch" "" (lookup "v1" "Node" "" .node | default dict) }}
+{{- if and $serverArch $arch (ne $arch $serverArch) }}
+{{- fail (printf "host %s is %s, but the server, %s, is %s, and builds are installed there: hosts must share the server's architecture, for now" .node $arch $.Values.node $serverArch) }}
+{{- end }}
 {{- end }}
 {{- range $engines }}
 {{- if not .host }}
