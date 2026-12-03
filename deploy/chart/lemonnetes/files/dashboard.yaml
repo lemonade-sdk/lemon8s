@@ -386,7 +386,7 @@ spec:
       spec:
         display:
           name: Pods not ready
-          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, such as CrashLoopBackOff; one row reading None when all are Ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, an init container's first, such as CrashLoopBackOff; one row reading None when all are Ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -410,13 +410,13 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () (label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\") and on () count(kube_pod_status_phase)) or on () label_replace(vector(1), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
+                  query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_init_container_status_waiting_reason == 1) or on (namespace, pod) max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () (label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\") and on () count(kube_pod_status_phase)) or on () label_replace(vector(1), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     restarts:
       kind: Panel
       spec:
         display:
           name: Restarts
-          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers restarted in the last hour, and how many times; one row reading None when none did. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers, init containers included, restarted in the last hour, and how many times; one row reading None when none did. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
         plugin:
           kind: Table
           spec:
@@ -436,7 +436,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () (label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\") and on () count(kube_pod_container_status_restarts_total)) or on () label_replace(vector(0), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
+                  query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]) or increase(kube_pod_init_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () (label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\") and on () count(kube_pod_container_status_restarts_total)) or on () label_replace(vector(0), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     download:
       kind: Panel
       spec:
@@ -475,19 +475,19 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
+                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
+                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "((label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
+                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
     models:
       kind: Panel
       spec:

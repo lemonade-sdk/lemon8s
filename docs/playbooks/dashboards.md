@@ -63,8 +63,8 @@ In the graphs, each host is a line, named for its node, and each engine is a lin
 | Models declared | Each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images, `InRegistry` or `NotInRegistry`, from its `Available` condition; on one host that column stays empty. |
 | Nodes not ready | Each node that isn't Ready, with its Ready condition's status, `false` or `unknown`, and each cordoned node. kube-state-metrics reports no reason for a node's condition; `kubectl describe node` shows it. One row reading None when all is well. |
 | Engines not ready | Each engine control doesn't find ready, with its node and the reason, such as `NodeNotReady` or `EndpointNotReady`, which `kubectl -n lemonade describe modeldeployments` explains. One row reading None when every engine is ready. |
-| Pods not ready | Each pod running or pending in `lemonade` and `monitoring` that isn't Ready, with its phase and the reason a container of it is waiting, such as `CrashLoopBackOff` or `ImagePullBackOff`. One row reading None when every such pod is Ready. |
-| Restarts | Each pod in `lemonade` and `monitoring` whose containers restarted in the last hour, and how many times. One row reading None when none did. |
+| Pods not ready | Each pod running or pending in `lemonade` and `monitoring` that isn't Ready, with its phase and the reason a container of it is waiting, an init container's first, such as `CrashLoopBackOff` or `ImagePullBackOff`. One row reading None when every such pod is Ready. |
+| Restarts | Each pod in `lemonade` and `monitoring` whose containers, init containers included, restarted in the last hour, and how many times. One row reading None when none did. |
 | Users and sessions | How many Users, and sessions open or not yet ended, control knows. |
 | Tokens per second | Tokens each engine generated, and prompt tokens it read, as its answers report them. A streamed chat completion reports none unless its client asks with `stream_options.include_usage`. |
 | Requests in each engine | Requests each engine is running, up to `engineParallel`, and those waiting for a turn. |
