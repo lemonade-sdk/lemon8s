@@ -5,7 +5,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$env:WSL_UTF8 = '1'
 $diagnostics = Join-Path $env:RUNNER_TEMP 'rd-diagnostics'
 
 function Invoke-WithDeadline {
@@ -16,7 +15,7 @@ function Invoke-WithDeadline {
         return $process.ExitCode
     }
     try {
-        $process.Kill($true)
+        $process.Kill()
     } catch {
         Write-Host "Couldn't stop $($FilePath): $_"
     }
@@ -62,27 +61,31 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         )) {
         $log = Join-Path $dir "$($command -join '_' -replace '[^\w.-]', '').txt"
         try {
-            $exit = Invoke-WithDeadline $command[0] $command[1..($command.Length - 1)] 20 $log
-            Write-Output "$($command -join ' '): $(if ($null -eq $exit) { 'timed out after 20 s' } else { "exit $exit" })"
+            $exit = Invoke-WithDeadline $command[0] $command[1..($command.Length - 1)] 15 $log
+            Write-Output "$($command -join ' '): $(if ($null -eq $exit) { 'timed out after 15 s' } else { "exit $exit" })"
             Get-Content $log, "$log.stderr" -TotalCount 40 -ErrorAction SilentlyContinue
         } catch {
             Write-Output "$($command -join ' '): $_"
         }
     }
-    try {
+    $env:RD_DIAGNOSTICS_DIR = $dir
+    $windows = {
+        $dir = $env:RD_DIAGNOSTICS_DIR
         Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 30 Id, Name, CPU, WorkingSet64, Path |
             Format-Table -AutoSize | Out-String -Width 300 | Out-File (Join-Path $dir 'processes.txt')
         if ($env:RD_LOGS_DIR -and (Test-Path $env:RD_LOGS_DIR)) {
             Copy-Item -Recurse $env:RD_LOGS_DIR (Join-Path $dir 'rd-logs')
-            Get-Content (Join-Path $env:RD_LOGS_DIR 'background.log') -Tail 50 -ErrorAction SilentlyContinue | ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 500)) }
+            Get-Content (Join-Path $env:RD_LOGS_DIR 'background.log') -Tail 50 | ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 500)) }
         }
         Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 20 |
             Select-Object FreePhysicalMemory, TotalVisibleMemorySize, FreeVirtualMemory | Format-List | Out-String | Tee-Object (Join-Path $dir 'memory.txt')
         Get-WinEvent -LogName Microsoft-Windows-Hyper-V-Compute-Admin -MaxEvents 100 |
             Format-List TimeCreated, Id, LevelDisplayName, Message | Out-File (Join-Path $dir 'hyper-v-compute.txt')
-    } catch {
-        Write-Output "Diagnostics: $_"
     }
+    $log = Join-Path $dir 'windows.txt'
+    $exit = Invoke-WithDeadline ([Environment]::ProcessPath) @('-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("$windows"))) 60 $log
+    Write-Output "Processes, Rancher Desktop's logs, memory, and Hyper-V's events: $(if ($null -eq $exit) { 'timed out after 60 s' } else { "exit $exit" })"
+    Get-Content $log, "$log.stderr" -ErrorAction SilentlyContinue
     Write-Output '::endgroup::'
 
     if ($attempt -eq $Attempts) {
