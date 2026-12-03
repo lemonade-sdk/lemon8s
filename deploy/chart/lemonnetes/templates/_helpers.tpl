@@ -142,6 +142,13 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if ne (get (.recipeOptions | default dict) "llamacpp_backend" | default "auto") "auto" }}
 {{- fail (printf "model %s sets llamacpp_backend, but with hosts each host's backend sets it" .name) }}
 {{- end }}
+{{- if ne (.source | default "huggingface") "huggingface" }}
+{{- fail (printf "model %s's source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" .name .source) }}
+{{- end }}
+{{- end }}
+{{- $settings := .Values.settings | default dict }}
+{{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
+{{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
 {{- $nodes := dict }}
 {{- range .Values.hosts }}

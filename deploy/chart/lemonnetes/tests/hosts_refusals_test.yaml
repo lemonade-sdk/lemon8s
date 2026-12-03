@@ -196,3 +196,27 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "host Gateway would name its Lemonade lemonade-gateway, the gateway's own name"
+
+  - it: refuses a model from ModelScope
+    set:
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          source: modelscope
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
+      engines:
+        - {name: qwen-a, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-a}
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B's source is modelscope, but hosts get models from Hugging Face only, for now"
+
+  - it: refuses ModelScope as the default source
+    set:
+      settings: {default_model_source: modelscope}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.default_model_source is modelscope, but hosts get models from Hugging Face only, for now"
