@@ -417,6 +417,44 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade
     assert available() == before
 
 
+def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
+    node = "k3d-l8s-agent-0"
+    upgrade = ["helm", "-n", "lemonade", "upgrade", "lemonade", str(CHART)]
+    subprocess.run(
+        [*upgrade, "--reset-then-reuse-values", "--timeout", "15m"], check=True
+    )
+    history = subprocess.run(
+        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    revision = json.loads(history)[-1]["revision"]
+    # As a ROCm build's stop leaves its host when the build, and so the upgrade, fails.
+    scale(node, 0)
+    try:
+        subprocess.run(
+            [
+                "helm",
+                "-n",
+                "lemonade",
+                "rollback",
+                "lemonade",
+                str(revision),
+                "--timeout",
+                "15m",
+            ],
+            check=True,
+        )
+        replicas = kubectl(
+            "get", "deploy", f"lemonade-{node}", "-o", "jsonpath={.spec.replicas}"
+        )
+        assert replicas == "1", "the revision's start Job started the host"
+        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
+    finally:
+        scale(node, 1)
+
+
 def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
     values = json.loads(
         subprocess.run(

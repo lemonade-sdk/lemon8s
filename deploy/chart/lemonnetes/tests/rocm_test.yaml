@@ -111,7 +111,7 @@ tests:
             subPath: therock
             readOnly: true
 
-  - it: on an upgrade, stops and starts only the hosts that build
+  - it: on an upgrade, stops only the hosts that build, and starts every host
     template: scale.yaml
     release:
       upgrade: true
@@ -130,7 +130,7 @@ tests:
           value: lemonade-stop
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'for target in lemonade-host-c:host-c lemonade-host-e:host-e; do'
+          pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d lemonade-host-e:host-e; do'
         documentSelector:
           path: metadata.name
           value: lemonade-start
@@ -187,7 +187,7 @@ tests:
           path: metadata.name
           value: lemonade-start
 
-  - it: builds nothing, and stops and starts no host, when a host of the family already runs its build
+  - it: builds nothing, and stops no host, when a host of the family already runs its build, but starts every host, for a rollback to it
     release:
       upgrade: true
     set:
@@ -219,7 +219,7 @@ tests:
           count: 0
         template: build.yaml
       - hasDocuments:
-          count: 4
+          count: 5
         template: scale.yaml
       - notExists:
           path: rules[1]
@@ -227,6 +227,20 @@ tests:
         documentSelector:
           path: kind
           value: Role
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: post-install,post-upgrade,post-rollback
+        template: scale.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-start
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'for target in lemonade-host-a:host-a lemonade-host-c:host-c lemonade-host-d:host-d; do'
+        template: scale.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-start
 
   - it: stops a ROCm host's Lemonade when its pod's GPU isn't of the family its build is for
     template: deployment.yaml

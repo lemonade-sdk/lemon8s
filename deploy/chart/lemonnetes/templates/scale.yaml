@@ -1,6 +1,6 @@
 {{- /* Lemonade and the download Job take turns: these Jobs stop Lemonade before a download, so the
 download's pod can hold its devices, and start it again after. With hosts, the download needs no
-host's devices, so only the first install starts every host's Lemonade. */}}
+host's devices, so only a host that builds for its GPU family stops. */}}
 {{- define "l8s.scaleJob" -}}
 {{- $root := index . 0 }}
 {{- $replicas := index . 1 }}
@@ -108,16 +108,15 @@ spec:
 {{- range $lemonades }}
 {{- $deployments = append $deployments .name }}
 {{- end }}
-{{- /* With hosts, only a host that builds for its GPU family stops; a first install starts every host.
-An install keeps the stop Job among its hooks too, for a rollback to it, which runs its build Job again. */}}
+{{- /* Every revision starts every host, so a rollback to one that built nothing brings back a host that a
+later failed build left stopped. An install keeps the stop Job among its hooks too, for a rollback to it,
+which runs its build Job again. */}}
 {{- $stop := $lemonades }}
-{{- $start := $lemonades }}
 {{- if .Values.hosts }}
 {{- $stop = list }}
 {{- range include "l8s.rocmBuilds" . | fromJsonArray }}
 {{- $stop = append $stop .builder }}
 {{- end }}
-{{- $start = ternary $lemonades $stop .Release.IsInstall }}
 {{- end }}
 apiVersion: v1
 kind: ServiceAccount
@@ -202,8 +201,6 @@ spec:
 ---
 {{ include "l8s.scaleJob" (list . 0 $stop) }}
 {{- end }}
-{{- if $start }}
 ---
-{{ include "l8s.scaleJob" (list . 1 $start) }}
-{{- end }}
+{{ include "l8s.scaleJob" (list . 1 $lemonades) }}
 {{- end }}
