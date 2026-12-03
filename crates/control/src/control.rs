@@ -855,6 +855,27 @@ impl Control {
         )
     }
 
+    /// The engine Services of the engines the caches accept, ready or not, each with the address
+    /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
+    /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
+    pub fn engine_services(&self) -> Option<BTreeMap<String, Option<String>>> {
+        self.current().ok()?;
+        let mut services: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for deployment in self.inner.stores.deployments.state() {
+            let Ok(engine) = self.engine(&deployment) else {
+                continue;
+            };
+            let Some(service) = deployment.spec.engine_service.as_ref() else {
+                continue;
+            };
+            let endpoint = services.entry(service.name.clone()).or_default();
+            if endpoint.is_none() {
+                *endpoint = self.readiness(&deployment, &engine).ok();
+            }
+        }
+        Some(services)
+    }
+
     /// How many sessions the cache holds, as `users` counts `User`s: `l8s_sessions`.
     pub fn sessions(&self) -> Option<usize> {
         self.current()
