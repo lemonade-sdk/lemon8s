@@ -199,6 +199,19 @@ tests:
               items:
                 - {key: ca.crt, path: ca.crt}
 
+  - it: packs each pinned file from a snapshot that holds it as pinned, refs/main's first, at refs/main's
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'for snapshot in "\$revision" \$\(ls "\$root/\$name/snapshots"\); do\n *\[ -f "\$root/\$name/snapshots/\$snapshot/\$file" \] &&\n *printf ''%s  %s\\n'' "\$sha256" "\$file" \| \(cd "\$root/\$name/snapshots/\$snapshot" && sha256sum --strict --status -c -\) &&'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '--transform "s\|\^\$name/snapshots/\$source\|\$name/snapshots/\$revision\|"'
+
   - it: records on each served Model whether the registry holds its images, after the download and builds
     template: status.yaml
     documentSelector:

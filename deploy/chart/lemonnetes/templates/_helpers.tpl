@@ -661,16 +661,25 @@ while read -r kind path name pins; do
     tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --no-recursion \
       -C "$root" -cf "$out/0.tar" "$@"
     layer=1
-    while read -r _ file; do
-      set -- "$name" "$name/snapshots" "$name/snapshots/$revision"
-      directory=$name/snapshots/$revision
+    while read -r sha256 file; do
+      {{- /* Lemonade may find a pinned file in an earlier snapshot than refs/main's; the layer puts it in refs/main's. */}}
+      source=
+      for snapshot in "$revision" $(ls "$root/$name/snapshots"); do
+        [ -f "$root/$name/snapshots/$snapshot/$file" ] &&
+          printf '%s  %s\n' "$sha256" "$file" | (cd "$root/$name/snapshots/$snapshot" && sha256sum --strict --status -c -) &&
+          { source=$snapshot; break; }
+      done
+      [ -n "$source" ] || { echo "l8s: no snapshot of $name holds $file as pinned"; exit 1; }
+      set -- "$name" "$name/snapshots" "$name/snapshots/$source"
+      directory=$name/snapshots/$source
       for part in $(dirname "$file" | tr / ' '); do
         [ "$part" = . ] && break
         directory=$directory/$part
         set -- "$@" "$directory"
       done
       tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX --no-recursion \
-        -C "$root" -cf "$out/$layer.tar" "$@" "$name/snapshots/$revision/$file"
+        --transform "s|^$name/snapshots/$source|$name/snapshots/$revision|" \
+        -C "$root" -cf "$out/$layer.tar" "$@" "$name/snapshots/$source/$file"
       layer=$((layer + 1))
     done < "/etc/lemonade/$pins"
   else

@@ -16,6 +16,7 @@ SERVER = "k3d-l8s-server-0"
 REGISTRY = f"{SERVER}:30500"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
+SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
 
 
 @pytest.fixture(scope="module")
@@ -340,7 +341,9 @@ def test_each_model_says_the_registry_holds_every_image_of_it(gateway):
         )
 
 
-def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
+def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade_found_them(
+    gateway,
+):
     def digests() -> dict[str, str]:
         found = {}
         for image in [MODEL_IMAGE, "l8s/builds/llamacpp/cpu"]:
@@ -359,9 +362,35 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
                 )
         return found
 
+    def snapshots() -> list[str]:
+        found = subprocess.run(
+            [
+                "docker",
+                "exec",
+                SERVER,
+                "find",
+                "/var/lib/rancher/k3s/storage",
+                "-path",
+                SNAPSHOTS,
+                "-name",
+                GGUF,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        return [path.split("/")[-2] for path in found]
+
     packed = digests()
     assert len(packed) == 2, packed
     before = available()
+    # As when Lemonade finds a pinned file in an earlier snapshot than refs/main's.
+    earlier = "0" * 40
+    move = (
+        f"f=$(find /var/lib/rancher/k3s/storage -path '{SNAPSHOTS}' -name {GGUF}) && "
+        f'mkdir "${{f%/*/*}}/{earlier}" && mv "$f" "${{f%/*/*}}/{earlier}/"'
+    )
+    subprocess.run(["docker", "exec", SERVER, "sh", "-c", move], check=True)
     # An empty registry, which the next upgrade's download Job fills again from its volume.
     kubectl("scale", "statefulset/l8s-registry", "--replicas=0")
     kubectl("wait", "--for=delete", "pod/l8s-registry-0", "--timeout=2m")
@@ -382,6 +411,7 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images(gateway):
         ],
         check=True,
     )
+    assert snapshots() == [earlier], "Lemonade used the earlier snapshot's file"
     assert digests() == packed
     # Available stayed True throughout, so its transition time didn't move.
     assert available() == before
