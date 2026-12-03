@@ -229,6 +229,16 @@ tests:
               ports:
                 - port: metrics
 
+  - it: names Prometheus's namespace as a string, even one YAML would read as a number
+    template: networkpolicy.yaml
+    documentIndex: 1
+    set:
+      metrics.namespace: "123"
+    asserts:
+      - equal:
+          path: spec.ingress[1].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: "123"
+
   - it: admits no pod to the gateway's metrics without Prometheus's labels, even from values an older release kept
     template: networkpolicy.yaml
     set:

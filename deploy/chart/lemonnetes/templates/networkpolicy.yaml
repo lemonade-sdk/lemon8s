@@ -44,7 +44,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ . }}
+              kubernetes.io/metadata.name: {{ . | quote }}
           podSelector:
             matchLabels:
               {{- required "set metrics.prometheusLabels, the labels of your Prometheus's pods" $.Values.metrics.prometheusLabels | toYaml | nindent 14 }}

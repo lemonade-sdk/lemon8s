@@ -107,6 +107,36 @@ struct Generated {
     choices: Option<Vec<Choice>>,
     item: Option<Item>,
     content_block: Option<Item>,
+    delta: Option<Piece>,
+}
+
+/// A Responses API delta's text, or a Messages API content block delta's text, thinking, or
+/// tool input.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Piece {
+    Text(String),
+    Block {
+        text: Option<String>,
+        thinking: Option<String>,
+        partial_json: Option<String>,
+    },
+}
+
+impl Piece {
+    fn is_empty(&self) -> bool {
+        match self {
+            Piece::Text(text) => text.is_empty(),
+            Piece::Block {
+                text,
+                thinking,
+                partial_json,
+            } => [text, thinking, partial_json]
+                .into_iter()
+                .flatten()
+                .all(String::is_empty),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -410,7 +440,7 @@ pub fn with_model(answer: &[u8], model: &str) -> Option<String> {
 /// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
 /// ping: a chat completion chunk with content, reasoning, or tool calls; a Responses API text,
 /// reasoning, or function call's arguments delta, or a function call added; or a Messages API
-/// content block delta, or a tool use's block started, which names the tool.
+/// content block delta, each with some text, or a tool use's block started, which names the tool.
 pub fn carries_output(event: &[u8]) -> bool {
     let Ok(event) = serde_json::from_slice::<Generated>(event) else {
         return false;
@@ -440,7 +470,7 @@ pub fn carries_output(event: &[u8]) -> bool {
                 | "response.reasoning_text.delta"
                 | "response.function_call_arguments.delta"
                 | "content_block_delta",
-            ) => true,
+            ) => event.delta.is_some_and(|delta| !delta.is_empty()),
             Some("response.output_item.added") => item.as_deref() == Some("function_call"),
             Some("content_block_start") => block.as_deref() == Some("tool_use"),
             _ => false,
@@ -793,6 +823,11 @@ mod tests {
                 false,
             ),
             (r#"{"choices":[{"index":0,"delta":{"content":""}}]}"#, false),
+            (r#"{"type":"response.output_text.delta","delta":""}"#, false),
+            (
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}"#,
+                false,
+            ),
             (r#"{"choices":[],"usage":{"prompt_tokens":5}}"#, false),
             (
                 r#"{"type":"response.created","response":{"output":[]}}"#,

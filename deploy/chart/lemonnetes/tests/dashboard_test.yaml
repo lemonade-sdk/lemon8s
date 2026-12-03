@@ -59,6 +59,16 @@ tests:
           path: data["dashboard.json"]
           pattern: '"true":'
 
+  - it: names Perses's namespace as a string, even one YAML would read as a number
+    set:
+      gateway.enabled: true
+      metrics.namespace: "123"
+      metrics.dashboard: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: "123"
+
   - it: refuses the dashboard without Perses's namespace
     set:
       gateway.enabled: true
