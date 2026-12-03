@@ -7,7 +7,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-dashboard
-  namespace: {{ required "metrics.dashboard needs metrics.namespace, where your Perses runs" .Values.metrics.namespace }}
+  namespace: {{ required "metrics.dashboard needs metrics.namespace, where your Perses runs" .Values.metrics.namespace | quote }}
   labels:
     {{- include "l8s.chartLabels" . | nindent 4 }}
     app.kubernetes.io/name: l8s
