@@ -298,3 +298,13 @@ tests:
       - hasDocuments:
           count: 1
         template: build.yaml
+
+  - it: installs TheRock's tarball, the layout hosts mount, for the build Job and every host
+    asserts:
+      - matchRegex:
+          path: data["download.json"]
+          pattern: '"rocm_install_method": "tarball"'
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: ConfigMap

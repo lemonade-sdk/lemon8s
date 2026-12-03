@@ -199,6 +199,18 @@ tests:
               items:
                 - {key: ca.crt, path: ca.crt}
 
+  - it: tags a build by the llama.cpp release settings name, as well as by Lemonade's image
+    template: download.yaml
+    set:
+      settings: {llamacpp: {vulkan_bin: b6500, cpu_bin: builtin}}
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["images.txt"]
+          pattern: 'build l8s/builds/llamacpp/cpu:f5ea163387731cbed24b509a74d52d3bdd3e1859f0274c905f469655aff1b816 llamacpp/cpu\nbuild l8s/builds/llamacpp/vulkan:b6c18a3cc2eb3fa313e6df1568794f290f245802c396f801038a070ae536b000 llamacpp/vulkan\n'
+
   - it: packs each pinned file from a snapshot that holds it as pinned, refs/main's first, at refs/main's
     template: download.yaml
     documentSelector:

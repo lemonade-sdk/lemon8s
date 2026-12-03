@@ -221,6 +221,42 @@ tests:
       - failedTemplate:
           errorPattern: "settings.default_model_source is modelscope, but hosts get models from Hugging Face only, for now"
 
+  - it: refuses the latest llama.cpp release, which no tag can name
+    set:
+      settings: {llamacpp: {vulkan_bin: latest}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hosts each build's image is tagged by the version it holds"
+
+  - it: refuses a llama.cpp build at a path on one machine
+    set:
+      settings: {llamacpp: {cpu_bin: /opt/llama.cpp/build/bin}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.llamacpp.cpu_bin is /opt/llama.cpp/build/bin, but with hosts"
+
+  - it: refuses ROCm's nightly channel, which has no TheRock runtime to pack
+    set:
+      settings: {rocm_channel: nightly}
+      hosts:
+        - {node: host-c, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.rocm_channel is nightly, but a ROCm host's build comes from the stable channel"
+
+  - it: refuses ROCm's wheel install, which hosts don't mount
+    set:
+      settings: {rocm_install_method: wheel}
+      hosts:
+        - {node: host-c, backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+      engines:
+        - {name: qwen-c, model: Qwen3-0.6B, tags: [], ctxSize: 4096, host: host-c}
+    asserts:
+      - failedTemplate:
+          errorPattern: "settings.rocm_install_method is wheel, but a ROCm host's build holds TheRock's tarball install"
+
   - it: refuses a host of another architecture than the server's, where builds are installed
     kubernetesProvider:
       scheme:

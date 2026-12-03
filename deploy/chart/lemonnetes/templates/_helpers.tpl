@@ -150,6 +150,11 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
 {{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
+{{- range $key, $value := get $settings "llamacpp" | default dict }}
+{{- if and (hasSuffix "_bin" $key) (or (eq (toString $value) "latest") (isAbs (toString $value))) }}
+{{- fail (printf "settings.llamacpp.%s is %s, but with hosts each build's image is tagged by the version it holds: set a llama.cpp release, such as b6500, or builtin" $key (toString $value)) }}
+{{- end }}
+{{- end }}
 {{- $serverArch := dig "metadata" "labels" "kubernetes.io/arch" "" (lookup "v1" "Node" "" .Values.node | default dict) }}
 {{- $nodes := dict }}
 {{- range .Values.hosts }}
@@ -211,6 +216,12 @@ engines; otherwise the one on node, holding every engine. */}}
 {{- $build := $backend }}
 {{- if eq $backend "rocm" }}
 {{- $build = printf "rocm-%s" (required (printf "set host %s's family to its GPU's, such as gfx1100 or gfx1151, since a ROCm build holds a runtime for one family" .node) .family) }}
+{{- if not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview")) }}
+{{- fail (printf "settings.rocm_channel is %s, but a ROCm host's build comes from the stable channel, the one with TheRock's runtime" (get $settings "rocm_channel")) }}
+{{- end }}
+{{- if ne (get $settings "rocm_install_method" | default "tarball") "tarball" }}
+{{- fail (printf "settings.rocm_install_method is %s, but a ROCm host's build holds TheRock's tarball install, which hosts mount" (get $settings "rocm_install_method")) }}
+{{- end }}
 {{- else if .family }}
 {{- fail (printf "host %s sets family, which only a rocm host takes" .node) }}
 {{- end }}
@@ -462,6 +473,11 @@ in Lemonade's JSON, and each role's pins, for sha256sum -c. */}}
 {{- fail "settings.offline is the chart's: Lemonade always runs offline, and only the download Job reaches the internet" }}
 {{- end }}
 {{- $defaults := mergeOverwrite (deepCopy ($root.Values.settings | default dict)) (dict "llamacpp" (dict "backend" .backend)) }}
+{{- range $root.Values.hosts }}
+{{- if eq (.backend | default $root.Values.backend) "rocm" }}
+{{- $_ := set $defaults "rocm_install_method" "tarball" }}
+{{- end }}
+{{- end }}
 {{- $declaredEngines := .engines }}
 {{- if and $declaredEngines (not (hasKey ($root.Values.settings | default dict) "max_loaded_models")) }}
 {{- $_ := set $defaults "max_loaded_models" (len $declaredEngines) }}
@@ -590,7 +606,8 @@ done < /etc/lemonade/models.txt
 
 {{- /* With hosts, the images the download Job packs and hosts mount, as JSON: one per Hugging Face
 repository, holding every pinned file of it that a model declares, at the cache's layout and
-tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's image. */}}
+tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's image and any
+llama.cpp release settings name; l8s.lemonades refuses the other settings that change a build. */}}
 {{- define "l8s.images" -}}
 {{- $repos := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
@@ -615,7 +632,9 @@ tagged by those files' pins, and one per llama.cpp build, tagged by Lemonade's i
 {{- $builds := dict }}
 {{- range include "l8s.lemonades" . | fromJsonArray }}
 {{- $dirs := ternary (list "llamacpp" "therock") (list (printf "llamacpp/%s" .backend)) (eq .backend "rocm") }}
-{{- $_ := set $builds .build (dict "path" (printf "l8s/builds/llamacpp/%s:%s" .build (sha256sum $.Values.image)) "dirs" $dirs) }}
+{{- $release := get (get ($.Values.settings | default dict) "llamacpp" | default dict) (printf "%s_bin" .backend) | default "builtin" | toString }}
+{{- $key := ternary $.Values.image (printf "%s\nllamacpp.%s_bin=%s" $.Values.image .backend $release) (eq $release "builtin") }}
+{{- $_ := set $builds .build (dict "path" (printf "l8s/builds/llamacpp/%s:%s" .build (sha256sum $key)) "dirs" $dirs) }}
 {{- end }}
 {{- toJson (dict "models" $models "builds" $builds) }}
 {{- end }}
