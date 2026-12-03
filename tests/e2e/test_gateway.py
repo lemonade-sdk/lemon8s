@@ -210,6 +210,7 @@ def ask_for_secret(
         }
         if streamed:
             headers, events, _, _ = stream(gateway, body, key)
+            assert events[-1] == b"[DONE]", events[-3:]
             return headers, "".join(
                 choice["delta"].get("content") or ""
                 for event in events[:-1]
@@ -237,6 +238,7 @@ def ask_for_secret(
                 for line in answer
                 if line.startswith(b"data: ")
             ]
+        assert events[-1]["type"] == "message_stop", events[-3:]
         return headers, "".join(
             event["delta"].get("text", "")
             for event in events
