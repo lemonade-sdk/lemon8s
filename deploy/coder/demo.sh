@@ -6,13 +6,14 @@ set -euo pipefail
 
 usage() {
   echo "usage: deploy/coder/demo.sh --distribution k3s|rke2|kubeadm|k0s|kind|minikube|k3d|rancher-desktop" \
-    "[--workspace DIRECTORY] [--gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE] [--host NODE]" >&2
+    "[--workspace DIRECTORY] [--build | --gateway-image IMAGE] [--release NAME] [--namespace NAMESPACE] [--host NODE]" >&2
   exit 2
 }
 
 distribution=
 workspace=deploy/coder/claude-code
 gateway_image=
+build_from_source=
 release=lemonade
 namespace=lemonade
 host=
@@ -26,6 +27,7 @@ while [ $# -gt 0 ]; do
     --release) release=$2 named=yes ;;
     --namespace) namespace=$2 ;;
     --host) host=$2 ;;
+    --build) build_from_source=yes; shift; continue ;;
     *) usage ;;
   esac
   shift 2
@@ -34,12 +36,13 @@ case $distribution in
   k3s | rke2 | kubeadm | k0s | kind | minikube | k3d | rancher-desktop) ;;
   *) usage ;;
 esac
+[ -z "$build_from_source" ] || [ -z "$gateway_image" ] || usage
 if [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspace/check.sh" ]; then
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
 fi
 if [ -z "$named" ] && helm -n "$namespace" status "$release" >/dev/null 2>&1 &&
-  [ -z "$(helm -n "$namespace" list --selector l8s.io/demo=true --filter "^$release\$" -q)" ]; then
+  [ -z "$(helm -n "$namespace" list --selector l8s.lemonade-server.ai/demo=true --filter "^$release\$" -q)" ]; then
   echo "Release $release in namespace $namespace isn't the demo's, so the script leaves it alone: pass --release $release" \
     "to add the demo's gateway and engine to it, or another --release and --namespace to install the demo beside it" >&2
   exit 2
@@ -61,7 +64,17 @@ build() {
   fi
   docker build -t "$1" "$2"
   case $distribution in
-    k3s) docker save "$1" | sudo k3s ctr images import - ;;
+    k3s)
+      # K3s's own import, unlike ctr's, lets its embedded registry serve the image to other hosts by digest.
+      sudo k3s ctr -n k8s.io images rm "docker.io/library/$1" > /dev/null 2>&1 || true
+      docker save "$1" | sudo install -D -m 600 /dev/stdin "/var/lib/rancher/k3s/agent/images/${1//[:\/]/_}.tar"
+      waited=0
+      until sudo k3s ctr -n k8s.io images ls -q | grep -xF "docker.io/library/$1" > /dev/null; do
+        [ "$((waited += 1))" -le 60 ] ||
+          { echo "K3s didn't import $1 from its images folder within 60 s; its log says why" >&2; exit 1; }
+        sleep 1
+      done
+      ;;
     rke2) docker save "$1" | sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import - ;;
     kubeadm) docker save "$1" | sudo ctr -n k8s.io images import - ;;
     k0s) docker save "$1" | "${k0s[@]}" ctr images import - ;;
@@ -71,10 +84,16 @@ build() {
   esac
 }
 
-echo "== Building the images, which no one publishes yet, and loading them into the cluster"
+# By default, the release's chart, whose gateway image it pins, and the l8s the README's Try it downloads.
+chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
+image=()
 l8s=l8s
 built=
-if [ -z "$gateway_image" ]; then
+if [ -n "$build_from_source" ] || [ -n "$gateway_image" ]; then
+  chart=(deploy/chart/lemonnetes)
+fi
+if [ -n "$build_from_source" ]; then
+  echo "== Building the gateway's image and the l8s CLI from this clone"
   built=yes
   gateway_image="l8s-gateway:dev"
   build "$gateway_image" crates
@@ -84,22 +103,28 @@ if [ -z "$gateway_image" ]; then
     docker build --target cli --output type=local,dest=.demo/bin crates
   fi
   l8s=.demo/bin/l8s
+elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
+  [ -x ./l8s ] || [ -x ./l8s.exe ] ||
+    { echo "Download the l8s CLI into this folder or onto PATH, as the README's Try it does, or pass --build to build it" >&2; exit 2; }
+  l8s=./l8s
 fi
+[ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")
+echo "== Building the workspace's image and loading it into the cluster"
 workspace_image="l8s-$(basename "$workspace"):dev"
 build "$workspace_image" "$workspace"
 
 echo "== Lemonnetes with its gateway, and an engine for agents"
-kubectl apply --server-side --force-conflicts --field-manager=helm -f deploy/chart/lemonnetes/crds/
+helm show crds "${chart[@]}" | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 first=()
 if ! helm -n "$namespace" status "$release" >/dev/null 2>&1; then
   kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
   kubectl label namespace "$namespace" pod-security.kubernetes.io/enforce=restricted --overwrite
-  first=(--labels l8s.io/demo=true --set devices=null --set backend=cpu --set service.type=ClusterIP)
+  first=(--labels l8s.lemonade-server.ai/demo=true --set devices=null --set backend=cpu --set service.type=ClusterIP)
 fi
 selector=app.kubernetes.io/instance=$release,app.kubernetes.io/component=lemonade
 hosts=$(helm -n "$namespace" get values "$release" --all -o json 2>/dev/null | jq -b -r '.hosts // [] | .[].node' || true)
 if [ -n "$hosts" ]; then
-  # Several hosts: the release's node stays the server's, and the agents' engine runs on --host, or the first host.
+  # Several hosts: the release's node stays as it is, and the agents' engine runs on --host, or the first host.
   [ -n "$host" ] || host=$(head -n 1 <<< "$hosts")
   grep -qxF "$host" <<< "$hosts" || { echo "--host $host isn't one of the release's hosts: $(paste -sd " " <<< "$hosts")" >&2; exit 2; }
   place=(--set "engines[0].host=$host")
@@ -109,8 +134,8 @@ else
   [ -n "$node" ] || node=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
   place=(--set node="$node")
 fi
-helm upgrade --install "$release" deploy/chart/lemonnetes --namespace "$namespace" --timeout 30m --reset-then-reuse-values "${first[@]}" \
-  -f deploy/coder/demo.yaml --set gateway.enabled=true --set gateway.image="$gateway_image" "${place[@]}"
+helm upgrade --install "$release" "${chart[@]}" --namespace "$namespace" --timeout 30m --reset-then-reuse-values "${first[@]}" \
+  -f deploy/coder/demo.yaml --set gateway.enabled=true "${image[@]}" "${place[@]}"
 if [ -n "$built" ]; then
   # An image built again keeps its tag, so the gateway restarts to run it.
   kubectl -n "$namespace" rollout restart "deploy/$release-gateway"
@@ -149,7 +174,7 @@ echo "== The gateway's certificate for workspaces, and a Lemonnetes User for ana
 tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
 kubectl -n "$namespace" get secret "$tls" -o jsonpath='{.data.ca\.crt}' | base64 -d > .demo/l8s-ca.pem
 kubectl -n agents create configmap l8s-ca --from-file=ca.crt=.demo/l8s-ca.pem --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n "$namespace" get users.l8s.io ana >/dev/null 2>&1 || "$l8s" -n "$namespace" user add ana
+kubectl -n "$namespace" get users.l8s.lemonade-server.ai ana >/dev/null 2>&1 || "$l8s" -n "$namespace" user add ana
 
 echo "== Coder's first user, ana, ana's key, and the template"
 # A new port-forward on every run, on a port kubectl picks and holds, so no other program answers there in Coder's place.
@@ -189,12 +214,12 @@ else
 fi
 ana_id=$("$coder" users show ana -o json | jq -b -e -r .id)
 # A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another.
-issuer=$(kubectl -n agents get secret "l8s-key-$ana_id" -o jsonpath='{.metadata.annotations.l8s\.io/namespace}' 2>/dev/null || true)
+issuer=$(kubectl -n agents get secret "l8s-key-$ana_id" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
 if [ "$issuer" != "$namespace" ]; then
   if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
     # Its Session may be gone already: expired, closed by hand, or closed by a run that stopped before the new key.
     old=$(kubectl -n agents get secret "l8s-key-$ana_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-    session=$(kubectl -n "$issuer" get session "$old" --ignore-not-found -o name)
+    session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o name)
     if [ -n "$session" ]; then
       "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
     else
@@ -204,11 +229,11 @@ if [ "$issuer" != "$namespace" ]; then
   key=$("$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user ana --expires 30d)
   kubectl -n agents delete secret "l8s-key-$ana_id" --ignore-not-found
   printf '%s' "$key" | jq -R -b --arg name "l8s-key-$ana_id" --arg namespace "$namespace" '{apiVersion: "v1", kind: "Secret",
-    metadata: {name: $name, annotations: {"l8s.io/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
+    metadata: {name: $name, annotations: {"l8s.lemonade-server.ai/namespace": $namespace}}, stringData: {key: .}}' | kubectl -n agents create -f -
 fi
 "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \
   --variable model="$(jq -b -r .model <<< "$engine")" --variable context_tokens="$(jq -b -r .ctxSize <<< "$engine")" \
-  --variable max_output_tokens=4096 --variable gateway="$gateway_url" --yes
+  --variable max_output_tokens="$(jq -b -r '.ctxSize / 8 | floor' <<< "$engine")" --variable gateway="$gateway_url" --yes
 
 echo "== ana's workspace, demo"
 if "$coder" show demo >/dev/null 2>&1; then

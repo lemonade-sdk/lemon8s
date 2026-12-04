@@ -5,6 +5,9 @@ inputs:
   upgrade-from:
     description: Install this chart first with the test model, then upgrade to this commit's chart as the playbook does.
     default: ""
+  upgrade-from-release:
+    description: Whether upgrade-from is a release's chart, whose values this chart must still take.
+    default: "false"
   flavor:
     description: The cluster cluster.sh started, for loading the gateway's image into it.
     default: ""
@@ -37,6 +40,7 @@ runs:
     - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       with:
         version: ${{ env.HELM_VERSION }}
+        checksum-policy: required
 
     - name: Build the gateway's and the docs fetcher's images and the CLI, load the images into the cluster, and write the gateway's values
       if: inputs.gateway == 'true'
@@ -104,9 +108,10 @@ runs:
         source .github/scripts/annotate-failures.sh
         curl -fsSL -o "$RUNNER_TEMP/agent-sandbox.yaml" "$AGENT_SANDBOX"
         echo "$AGENT_SANDBOX_SHA256  $RUNNER_TEMP/agent-sandbox.yaml" | sha256sum -c
+        sed -i 's#image: registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.12$#&@sha256:b0ee91a42129919179baf5f429979fee3ab1a3dac6855110b4648a6ff4b44103#' "$RUNNER_TEMP/agent-sandbox.yaml"
         kubectl apply --server-side -f "$RUNNER_TEMP/agent-sandbox.yaml"
-        # The code runner labels each sandbox's pod with its caller's kind, under l8s.io.
-        kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.io
+        # The code runner labels each sandbox's pod with its caller's kind, under l8s.lemonade-server.ai.
+        kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
         kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
         kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
 
@@ -163,9 +168,13 @@ runs:
       shell: bash
       env:
         BASE_CHART: ${{ inputs.upgrade-from }}
+        BASE_RELEASED: ${{ inputs.upgrade-from-release }}
       run: |
         source .github/scripts/annotate-failures.sh
-        helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
+        # Only a release's value names are a promise; an unreleased base may name values this chart has renamed.
+        if [ "$BASE_RELEASED" = true ]; then
+          helm lint --strict deploy/chart/lemonnetes -f "$BASE_CHART/tests/all-values.yaml"
+        fi
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum > "$RUNNER_TEMP/keys.sha256"
         # Helm installs crds/ only on a first install, so an upgrade applies them as the playbook says.
@@ -177,20 +186,37 @@ runs:
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
         kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
         kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data}' | sha256sum -c "$RUNNER_TEMP/keys.sha256"
+        # Before the first release, main's chart served the l8s.io group, which this chart doesn't read.
+        if [ "$BASE_RELEASED" != true ]; then
+          kubectl delete crd users.l8s.io sessions.l8s.io models.l8s.io modeldeployments.l8s.io tools.l8s.io --ignore-not-found
+        fi
 
-    - name: Install the PodMonitor CRD, then create a PodMonitor with the playbook's command
+    - name: Install the PodMonitor and PrometheusRule CRDs, then create the gateway's monitor, alerts, and dashboard with the dashboards playbook's command
       if: inputs.upgrade-from
       shell: bash
       env:
         PODMONITOR_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
         PODMONITOR_CRD_SHA256: 29d555a01b8559d560376ecefc1bf84a15eca3066bf97020f81d87c552709cf6
+        PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
+        PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
       run: |
         source .github/scripts/annotate-failures.sh
         curl -fsSL -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
         echo "$PODMONITOR_CRD_SHA256  $RUNNER_TEMP/podmonitors.yaml" | sha256sum -c
-        kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml"
-        kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com --timeout=1m
-        helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set metrics.podMonitor.enabled=true --set metrics.podMonitor.labels.release=kube-prometheus-stack
+        curl -fsSL -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
+        echo "$PROMETHEUSRULE_CRD_SHA256  $RUNNER_TEMP/prometheusrules.yaml" | sha256sum -c
+        kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml" -f "$RUNNER_TEMP/prometheusrules.yaml"
+        kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m
+        # The dashboards playbook's upgrade, with this pull request's chart in place of the release's; the
+        # dashboard's ConfigMap goes in the namespace kube-prometheus-stack would make.
+        released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)"
+        upgrade=$(grep -F -- "--set metrics.gatewayPodMonitor=true" docs/playbooks/dashboards.md)
+        [ "$(grep -c . <<< "$upgrade")" = 1 ]
+        grep -qF "$released " <<< "$upgrade"
+        kubectl create namespace monitoring
+        bash -ec "${upgrade/"$released "/deploy/chart/lemonnetes }"
+        kubectl -n lemonade get podmonitor/lemonade-gateway prometheusrule/lemonade-gateway
+        kubectl -n monitoring get configmap/lemonade-dashboard
         kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 
     - name: No other pod reaches Lemonade, unless its NetworkPolicy is removed or the playbook's metrics NetworkPolicy admits it
@@ -198,10 +224,10 @@ runs:
       run: |
         source .github/scripts/annotate-failures.sh
         ips=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].status.podIP}')
-        kubectl create namespace monitoring
+        kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
         for pod in prometheus other; do
           kubectl -n monitoring run "$pod" --restart=Never --labels="app.kubernetes.io/name=$pod" \
-            --image=docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec -- sleep 600
+            --image="$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" -- sleep 600
         done
         kubectl -n monitoring wait pod/prometheus pod/other --for=condition=Ready --timeout=2m
         # Reached if any Lemonade answers, blocked only if none does.
@@ -297,7 +323,7 @@ runs:
         l8s user add ana --clearance finance,legal
         l8s user add lee --clearance legal
         # Four people at one label, who share its engine's slots. On a runner's CPU, eight can wait past the gateway's 30 s for a slot.
-        for n in $(seq 4); do l8s user add "teller-$n" --clearance finance; done
+        for n in $(seq 4); do l8s user add "person-$n" --clearance finance; done
         l8s user list
         # Keys are issued as a member of l8s:operators, as the admission policy requires.
         export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
@@ -307,7 +333,7 @@ runs:
         KEY_LEGAL=$(l8s key create --user lee --label legal --expires 1h)
         KEY_CLOSED=$(l8s key create --user lee --label legal --expires 1h)
         printf '%s' "$KEY_CLOSED" | l8s key close
-        KEYS_TELLERS=$(for n in $(seq 4); do l8s key create --user "teller-$n" --label finance --expires 1h; done)
+        KEYS_PEOPLE=$(for n in $(seq 4); do l8s key create --user "person-$n" --label finance --expires 1h; done)
         if [ "$HOSTS" = true ]; then
           # Two keys of one person with no tags, for the label served on both hosts.
           l8s user add pat
@@ -320,11 +346,11 @@ runs:
         expired=$(printf '%s' "$KEY_EXPIRED" | sha256sum | cut -d' ' -f1)
         uid=$(kubectl -n lemonade get user lee -o jsonpath='{.metadata.uid}')
         kubectl -n lemonade create --as ci-operator --as-group l8s:operators -f - <<EOF
-        apiVersion: l8s.io/v1alpha1
+        apiVersion: l8s.lemonade-server.ai/v1alpha1
         kind: Session
         metadata:
           name: $expired
-          ownerReferences: [{apiVersion: l8s.io/v1alpha1, kind: User, name: lee, uid: $uid}]
+          ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: lee, uid: $uid}]
         spec: {label: [legal], expiresAt: "2026-01-01T00:00:00Z"}
         EOF
         l8s key list
@@ -339,7 +365,7 @@ runs:
           exit 1
         fi
         grep -F 'no User nobody in lemonade: l8s user add nobody makes one' <<< "$missing"
-        export KEY_PUBLIC KEY_FINANCE KEY_FINANCE_LEGAL KEY_LEGAL KEY_CLOSED KEY_EXPIRED KEYS_TELLERS
+        export KEY_PUBLIC KEY_FINANCE KEY_FINANCE_LEGAL KEY_LEGAL KEY_CLOSED KEY_EXPIRED KEYS_PEOPLE
         if [ "$LOAD_BALANCER" = true ]; then
           kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m
           if [ "$HOSTS" = true ]; then

@@ -89,11 +89,11 @@ def model(pytestconfig: pytest.Config) -> str:
 
 
 @pytest.fixture(scope="module")
-def tellers() -> list[str]:
+def people() -> list[str]:
     """Keys issued by the workflow to several people at label finance."""
-    issued = os.environ.get("KEYS_TELLERS", "").split()
+    issued = os.environ.get("KEYS_PEOPLE", "").split()
     if not issued:
-        raise pytest.UsageError("set KEYS_TELLERS to finance keys of several people")
+        raise pytest.UsageError("set KEYS_PEOPLE to finance keys of several people")
     return issued
 
 
@@ -732,7 +732,12 @@ def test_the_gateways_log_and_metrics_hold_no_prompt_answer_key_or_person(
         "no grants at finance from these requests"
     )
     metrics = gateway_metrics()
-    people = kubectl("get", "users.l8s.io", "-o", "jsonpath={.items[*].metadata.name}")
+    people = kubectl(
+        "get",
+        "users.l8s.lemonade-server.ai",
+        "-o",
+        "jsonpath={.items[*].metadata.name}",
+    )
     assert people, "no Users to look for"
     leaked = masked(metrics, hidden) + [
         f"line {number}: a User's name"
@@ -867,7 +872,7 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
 
 
 def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
-    gateway, model, keys, tellers
+    gateway, model, keys, people
 ):
     parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
     shapes = [
@@ -875,10 +880,10 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
         for path in ["/v1/chat/completions", "/v1/messages"]
         for streamed in [False, True]
     ]
-    at_finance = len(tellers) * len(shapes)
+    at_finance = len(people) * len(shapes)
     # More requests at finance than its engine has slots, so each slot serves one person after another.
     assert at_finance > parallel, (at_finance, parallel)
-    holders = [(key, ["finance"]) for key in tellers]
+    holders = [(key, ["finance"]) for key in people]
     # A key at another label, as a control: its engine is another, so no secret crosses.
     holders.append((keys["finance_legal"], ["finance", "legal"]))
     asked = [
@@ -924,7 +929,7 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     ("path", "field", "value", "code"),
     [
         ("/v1/chat/completions", "id_slot", 0, "operator_field"),
-        ("/v1/chat/completions", "cache_prompt", True, "operator_field"),
+        ("/v1/chat/completions", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
         ("/v1/responses", "cache_prompt", False, "operator_field"),
         ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
@@ -949,8 +954,37 @@ def test_fields_the_operator_owns_are_refused(
     assert label(headers)["confidentiality"] == ["finance"]
 
 
+def test_a_body_nested_past_64_levels_is_refused_before_lemonade_reads_it(
+    gateway, model, keys
+):
+    deep = "[" * 65 + "]" * 65
+    body = f'{{"model": "{model}", "messages": [], "x": {deep}}}'.encode()
+    request = gateway.request("/v1/chat/completions", data=body, key=keys["finance"])
+    status, _, answer = gateway.send(request)
+    assert status == 400, answer
+    assert json.loads(answer)["error"]["code"] == "nesting_too_deep", answer
+
+
 @pytest.mark.parametrize(
-    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", True)]
+    ("field", "value"),
+    [("n", 4), ("n_cmpl", 2), ("top_logprobs", 21), ("n_probs", 21)],
+)
+def test_a_chat_request_for_several_answers_or_many_alternatives_per_token_is_refused(
+    gateway, model, keys, field, value
+):
+    body = {
+        "model": model,
+        "messages": ANSWER["messages"],
+        "logprobs": True,
+        field: value,
+    }
+    status, refused, _ = gateway.call("/v1/chat/completions", body, key=keys["finance"])
+    assert status == 400, refused
+    assert refused["error"]["code"] == "field_out_of_range", refused
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", False)]
 )
 def test_the_messages_api_refuses_the_operators_fields(
     gateway, model, keys, field, value
